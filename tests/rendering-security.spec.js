@@ -141,6 +141,7 @@ test('renders an extracted receipt description as text after reloading expenses'
     mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII=', 'base64'),
   });
+  await page.getByRole('button', { name: 'Send and save receipt' }).click();
 
   await expect(page.locator('.exp-desc')).toHaveText(extracted);
   await expect(page.locator('[data-rendering-probe]')).toHaveCount(0);

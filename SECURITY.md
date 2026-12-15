@@ -31,6 +31,12 @@ Excel exports are user-initiated. The client checks that the session is still cu
 
 Voice capture requires an explicit microphone action, stops when the document becomes hidden, and discards late results after capture ends or the session changes. The app warns that the browser may process audio online. Browser speech providers handle their own processing and retention.
 
+## AI and voice features
+
+The browser sends receipts only to the approved backend after the user confirms the AI provider transfer and the immediate save. Keep files and review details in component memory. Treat the extraction response as untrusted data and review the saved ledger entry. Browser voice recognition can fill an empty description. Replacing a draft requires a separate user action.
+
+Render insights and extracted fields as escaped text. Show a local message for known service fallbacks and recognizable role and diagnostic output. The backend controls what the provider receives and what outputs reach the browser. Private AI credentials belong in backend secret storage.
+
 ## Rendering and secrets
 
 - Render descriptions, profile values, receipt results, summaries and other external text as React text. Keep URLs and CSS class names under application control.

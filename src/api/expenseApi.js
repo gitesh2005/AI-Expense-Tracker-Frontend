@@ -1,4 +1,4 @@
-import { EXPENSE_CATEGORIES, toPaise } from '../finance';
+import { EXPENSE_CATEGORIES, EXPENSE_DESCRIPTION_LIMIT, toPaise } from '../finance';
 import { ApiError } from './apiErrors';
 import api from './axiosConfig';
 
@@ -12,6 +12,10 @@ const AUTH_TIMEOUT_MS = 60_000;
 const AI_TIMEOUT_MS = 45_000;
 const RECEIPT_TIMEOUT_MS = 75_000;
 const BULK_TIMEOUT_MS = 45_000;
+const RECEIPT_AMOUNT = /^\d{1,12}(?:\.\d{1,2})?$/;
+const INSIGHT_FALLBACK = 'Unable to generate suggestion right now.';
+const MODEL_ROLE_PREFIX = /(?:^|\n)[ \t]*(?:<\|(?:system|developer|im_start|start_header_id)\|>|(?:system|developer)(?:[ \t]+(?:prompt|message|instructions?))?[ \t]*:)/i;
+const STACK_TRACE = /(?:^|\n)[ \t]*(?:Caused by:[ \t]*)?[\w.$]*(?:Error|Exception):[^\n]*\n[ \t]+at[ \t]+/;
 
 function invalidResponse(message = 'The API returned unreadable data. Please try again.') {
   return new ApiError(message, { kind: 'invalid-response' });
@@ -114,10 +118,27 @@ export function deleteArchive(id, signal) {
   return api.delete(`/expenses/archives/${recordId(id)}`, { signal });
 }
 
-export function uploadScreenshot(image, signal) {
+export async function uploadScreenshot(image, signal) {
   const formData = new FormData();
   formData.append('image', image);
-  return api.post('/expenses/from-screenshot', formData, { signal, timeout: RECEIPT_TIMEOUT_MS });
+  const { data } = await api.post('/expenses/from-screenshot', formData, { signal, timeout: RECEIPT_TIMEOUT_MS });
+  try {
+    const receipt = readExpense(data);
+    const decimal = String(data.amount);
+    if (!receipt.description.trim() || receipt.description.length > EXPENSE_DESCRIPTION_LIMIT
+      || !EXPENSE_CATEGORIES.includes(data.category) || !receipt.expenseDate
+      || !RECEIPT_AMOUNT.test(decimal) || decimal.replace('.', '').replace(/^0+/, '').length > 12
+      || receipt.amountPaise <= 0n) {
+      return null;
+    }
+    return receipt;
+  } catch (error) {
+    if (error instanceof ApiError) {
+      // A 2xx response can follow a write even if its body cannot be used for review.
+      return null;
+    }
+    throw error;
+  }
 }
 
 export function updateCategory(id, category, signal) {
@@ -144,5 +165,9 @@ export async function getInsight(signal) {
   if (typeof data?.suggestion !== 'string' || !data.suggestion.trim() || data.suggestion.length > 32768) {
     throw invalidResponse('No insight was returned. Please try again.');
   }
-  return data.suggestion;
+  const suggestion = data.suggestion.trim();
+  if (suggestion === INSIGHT_FALLBACK || MODEL_ROLE_PREFIX.test(suggestion) || STACK_TRACE.test(suggestion)) {
+    throw invalidResponse('Could not generate an insight right now. Please try again.');
+  }
+  return suggestion;
 }

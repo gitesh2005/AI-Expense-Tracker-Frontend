@@ -213,6 +213,7 @@ test('uses the existing multipart image contract and presents a safe upload erro
     mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII=', 'base64'),
   });
+  await page.getByRole('button', { name: 'Send and save receipt' }).click();
   const request = await upload;
   expect(request.headers()['content-type']).toMatch(/^multipart\/form-data;\s*boundary=/i);
   expect(request.postDataBuffer().includes(Buffer.from('name="image"; filename="receipt.png"'))).toBe(true);

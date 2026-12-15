@@ -1,6 +1,6 @@
 export const EXPENSE_CATEGORIES = Object.freeze(['Food', 'Travel', 'Shopping', 'Bills', 'Entertainment', 'Health', 'Other']);
+export const EXPENSE_DESCRIPTION_LIMIT = 200;
 
-const DESCRIPTION_LIMIT = 200;
 const MAX_AMOUNT_DIGITS = 10;
 const MAX_AMOUNT_INPUT_LENGTH = 32;
 const PAISE_PER_RUPEE = 100n;
@@ -39,7 +39,7 @@ export function validateExpense(description, amount) {
   const errors = {};
   if (!trimmedDescription) {
     errors.description = 'Enter an expense description.';
-  } else if (trimmedDescription.length > DESCRIPTION_LIMIT) {
+  } else if (trimmedDescription.length > EXPENSE_DESCRIPTION_LIMIT) {
     errors.description = 'Keep the description within 200 characters.';
   }
 

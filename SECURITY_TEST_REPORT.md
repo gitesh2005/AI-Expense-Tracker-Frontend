@@ -95,3 +95,15 @@ The new cases covered bad amount syntax, negative and zero values, excessive sca
 The cache test used synthetic accounts on a real localhost HTTP connection without Playwright route interception. An ordinary request reused a fresh cacheable response, while the app's next request returned new ledger data. A later ordinary request still saw the older cached response, demonstrating that app requests bypassed and did not update that cache entry. The test also checked account switching, request referrers, local storage, tab storage, Cache Storage, IndexedDB and browser logs. The other cases verified query rejection, export cancellation after logout, object URL revocation, and voice cleanup with a simulated visibility change.
 
 The initial run had 58 passes and four timeouts because a mock route intercepted Vite modules under `/src/api/`. The mock was narrowed to API paths before the clean rerun. No tests sent production credentials or performed production mutations. Other browser engines, managed caches outside the test context, and browser speech provider retention remain unverified.
+
+## Phase 8 — AI feature security
+
+| Command or check | Result |
+| --- | --- |
+| `npm.cmd test` | 70 executed, 70 passed, 0 failed, 0 skipped. Includes eight new cases and 62 prior regressions. |
+| `npm.cmd run lint` | Passed, exit 0. |
+| `npm.cmd run build` | Passed, exit 0. Vite transformed 650 modules. The 637.17 kB JavaScript chunk retained the existing size warning. |
+| Read-only Render compatibility | The insights, receipt, and manual expense preflights returned 200 and allowed the production Netlify origin with the requested methods and headers. A protected insights GET returned 401 with the expected origin. The probes used no credentials and performed no production writes. |
+| `git diff --cached --check` and targeted secret checks | Passed. Checked staged files and production assets for common credential signatures and checked the bundle for the approved backend URL and direct provider endpoints. |
+
+Browser tests verified receipt opt-in and cancellation, single submission, validated saved details, four unusable success payloads, literal AI text, safe handling of recognizable provider diagnostics, stale insight suppression, and voice draft preservation. The tests used mocked browser APIs and HTTP responses for those flows. Authenticated live integration with an authorized account remains mandatory before the final production merge. Actual AI provider output and retention, browser speech provider retention, and other browser engines remain unverified.

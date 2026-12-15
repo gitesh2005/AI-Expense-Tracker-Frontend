@@ -18,7 +18,9 @@ import {
   archiveExpenses, authenticate, createExpense, deleteArchive, deleteExpense,
   downloadExpenses, getInsight, listArchives, listExpenses, updateCategory, uploadScreenshot,
 } from './api/expenseApi';
-import { averagePaise, EXPENSE_CATEGORIES, formatMoney, validateExpense } from './finance';
+import {
+  averagePaise, EXPENSE_CATEGORIES, EXPENSE_DESCRIPTION_LIMIT, formatMoney, validateExpense,
+} from './finance';
 import './App.css';
 
 const COLORS = ['#79e2b0', '#7aa7ff', '#f6b86b', '#ef87a7', '#b393ff', '#70d7e5', '#c49b84'];
@@ -360,15 +362,20 @@ function Dashboard({ session, initialExpenses }) {
   const [dataOutOfDate, setDataOutOfDate] = useState(false);
   const [error, setError] = useState(null);
   const [isListening, setIsListening] = useState(false);
+  const [voiceDraft, setVoiceDraft] = useState('');
   const [suggestion, setSuggestion] = useState('');
   const [loadingSuggestion, setLoadingSuggestion] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [uploadingScreenshot, setUploadingScreenshot] = useState(false);
+  const [pendingReceipt, setPendingReceipt] = useState(null);
+  const [receiptReview, setReceiptReview] = useState(null);
   const [editingCategoryId, setEditingCategoryId] = useState(null);
+  const descriptionInput = useRef(null);
   const recognitionRef = useRef(null);
   const capturingVoice = useRef(false);
   const mutationPending = useRef(false);
   const readPending = useRef({ export: false, insight: false });
+  const ledgerRevision = useRef(0);
   const archiveRead = useRef(0);
   const { signal } = session.controller;
 
@@ -428,10 +435,20 @@ function Dashboard({ session, initialExpenses }) {
     recognition.lang = 'en-IN';
     recognition.interimResults = false;
     recognition.onresult = (event) => {
-      if (!capturingVoice.current || document.hidden || signal.aborted || !checkSession(session)) {
+      if (!capturingVoice.current || document.hidden || mutationPending.current
+        || signal.aborted || !checkSession(session)) {
         return;
       }
-      setDescription(event.results[0][0].transcript);
+      const transcript = event.results?.[0]?.[0]?.transcript;
+      if (typeof transcript !== 'string' || !transcript.trim() || transcript.trim().length > EXPENSE_DESCRIPTION_LIMIT) {
+        setError('The voice result was empty or too long. Try again or enter the description manually.');
+        return;
+      }
+      if (descriptionInput.current?.value.trim()) {
+        setVoiceDraft(transcript.trim());
+        return;
+      }
+      setDescription(transcript.trim());
       setEntryErrors((previous) => ({ ...previous, description: '' }));
     };
     const finishListening = () => {
@@ -513,6 +530,7 @@ function Dashboard({ session, initialExpenses }) {
     }
 
     capturingVoice.current = true;
+    setVoiceDraft('');
     setIsListening(true);
     try {
       recognitionRef.current.start();
@@ -520,6 +538,11 @@ function Dashboard({ session, initialExpenses }) {
       capturingVoice.current = false;
       setIsListening(false);
     }
+  };
+
+  const invalidateInsight = () => {
+    ledgerRevision.current += 1;
+    setSuggestion('');
   };
 
   const performMutation = async (write, refresh, failureMessage) => {
@@ -531,10 +554,12 @@ function Dashboard({ session, initialExpenses }) {
     setError(null);
     let confirmed = false;
     try {
-      await write();
+      const result = await write();
       confirmed = true;
       if (!signal.aborted && checkSession(session)) {
-        await refresh();
+        invalidateInsight();
+        setReceiptReview(null);
+        await refresh(result);
       }
     } catch (requestError) {
       if (signal.aborted || !checkSession(session)) {
@@ -544,6 +569,7 @@ function Dashboard({ session, initialExpenses }) {
         setDataOutOfDate(true);
         setError('Your change was saved. Refresh the page to update your dashboard.');
       } else if (['network', 'timeout', 'server'].includes(requestError?.kind)) {
+        invalidateInsight();
         setDataOutOfDate(true);
         const uncertain = 'The API did not confirm this change. Refresh your data before trying again.';
         setError(typeof requestError.retryAt === 'number'
@@ -595,26 +621,41 @@ function Dashboard({ session, initialExpenses }) {
     }
   };
 
-  const handleScreenshotUpload = async (event) => {
+  const handleScreenshotSelect = (event) => {
     const input = event.currentTarget;
     const file = input.files[0];
+    input.value = '';
     if (!file || mutationPending.current) {
       return;
     }
+    setPendingReceipt(null);
+    setReceiptReview(null);
     if (!SUPPORTED_IMAGE_TYPES.has(file.type) || file.size > MAX_SCREENSHOT_BYTES) {
       setError('Choose a PNG, JPEG, or WebP image no larger than 5 MB.');
-      input.value = '';
       return;
     }
+    setError(null);
+    setPendingReceipt(file);
+  };
 
+  const handleScreenshotUpload = async () => {
+    if (!pendingReceipt || mutationPending.current || !checkSession(session)) {
+      return;
+    }
+    const file = pendingReceipt;
+    setPendingReceipt(null);
     setUploadingScreenshot(true);
     try {
       await performMutation(
-        () => uploadScreenshot(file, signal), fetchExpenses, 'Failed to read the screenshot. Try again or add it manually.',
+        () => uploadScreenshot(file, signal),
+        (receipt) => {
+          setReceiptReview({ receipt });
+          return fetchExpenses();
+        },
+        'Could not process the receipt. Try again or enter the expense manually.',
       );
     } finally {
       setUploadingScreenshot(false);
-      input.value = '';
     }
   };
 
@@ -631,10 +672,7 @@ function Dashboard({ session, initialExpenses }) {
     if (!mutationPending.current && window.confirm('This will delete ALL expenses and archive this month. Continue?')) {
       void performMutation(
         () => archiveExpenses(signal),
-        async () => {
-          setSuggestion('');
-          await Promise.all([fetchExpenses(), fetchArchives()]);
-        },
+        () => Promise.all([fetchExpenses(), fetchArchives()]),
         'Failed to clear expenses.',
       );
     }
@@ -675,19 +713,21 @@ function Dashboard({ session, initialExpenses }) {
   };
 
   const handleGetSuggestion = async () => {
-    if (readPending.current.insight) {
+    if (readPending.current.insight || mutationPending.current) {
       return;
     }
     readPending.current.insight = true;
+    const revision = ledgerRevision.current;
     setLoadingSuggestion(true);
+    setSuggestion('');
     setError(null);
     try {
       const nextSuggestion = await getInsight(signal);
-      if (!signal.aborted && checkSession(session)) {
+      if (!signal.aborted && revision === ledgerRevision.current && checkSession(session)) {
         setSuggestion(nextSuggestion);
       }
     } catch (requestError) {
-      if (!signal.aborted) {
+      if (!signal.aborted && revision === ledgerRevision.current && checkSession(session)) {
         setError(getErrorMessage(requestError, 'Could not generate an insight right now.'));
       }
     } finally {
@@ -835,6 +875,7 @@ function Dashboard({ session, initialExpenses }) {
           <form onSubmit={handleSubmit} className="expense-form" autoComplete="off">
             <div className="input-with-mic">
               <input
+                ref={descriptionInput}
                 type="text"
                 spellCheck={false}
                 aria-label="Expense description"
@@ -870,7 +911,7 @@ function Dashboard({ session, initialExpenses }) {
             <button type="submit" className="primary-button add-btn" disabled={writing}>{submitting ? 'Categorizing…' : 'Add expense'}</button>
             <label className="upload-btn">
               {uploadingScreenshot ? '📤 Reading…' : '📸 Receipt'}
-               <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleScreenshotUpload} disabled={writing} />
+               <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleScreenshotSelect} disabled={writing} />
             </label>
           </form>
           {(entryErrors.description || entryErrors.amount) && (
@@ -880,6 +921,42 @@ function Dashboard({ session, initialExpenses }) {
             </div>
           )}
           {isListening && <p className="listening-text" role="status">🎙️ Listening… Your browser may process voice input online.</p>}
+          {voiceDraft && (
+            <section className="notice-box" aria-label="Review voice transcription">
+              <strong>Review voice transcription</strong>
+              <p>{voiceDraft}</p>
+              <div className="notice-actions">
+                <button type="button" className="ghost-button" disabled={writing} onClick={() => {
+                  setDescription(voiceDraft);
+                  setEntryErrors((previous) => ({ ...previous, description: '' }));
+                  setVoiceDraft('');
+                }}>Use voice text</button>
+                <button type="button" className="ghost-button" onClick={() => setVoiceDraft('')}>Discard voice text</button>
+              </div>
+            </section>
+          )}
+          {pendingReceipt && (
+            <section className="notice-box" aria-label="Confirm receipt upload">
+              <strong>{pendingReceipt.name}</strong>
+              <p>The backend sends this image to its AI provider and saves an expense if extraction succeeds. Check that it shows only the information needed for this expense.</p>
+              <div className="notice-actions">
+                <button type="button" className="ghost-button" disabled={writing} onClick={handleScreenshotUpload}>Send and save receipt</button>
+                <button type="button" className="ghost-button" onClick={() => setPendingReceipt(null)}>Cancel receipt</button>
+              </div>
+            </section>
+          )}
+          {receiptReview && (
+            <div className="notice-box" role="status">
+              {receiptReview.receipt ? (
+                <>
+                  <strong>Receipt expense saved. Review the details below.</strong>
+                  <p>{receiptReview.receipt.description} · {formatMoney(receiptReview.receipt.amountPaise)} · {receiptReview.receipt.category}</p>
+                  <p><time dateTime={receiptReview.receipt.expenseDate}>{receiptReview.receipt.expenseDate}</time></p>
+                  <p>Change the category in Recent expenses. If the amount or description is wrong, remove the entry and add it manually.</p>
+                </>
+              ) : <p>The API reported that it saved the receipt expense. Check Recent expenses before sending it again.</p>}
+            </div>
+          )}
         </section>
 
         <section className="insight-row">
@@ -887,7 +964,7 @@ function Dashboard({ session, initialExpenses }) {
             <span className="insight-icon">✦</span>
             <div><p className="eyebrow">Smart coaching</p><h2>Find your next saving opportunity</h2></div>
           </div>
-          <button className="insight-button" type="button" onClick={handleGetSuggestion} disabled={loadingSuggestion || expenses.length === 0}>
+          <button className="insight-button" type="button" title="Uses spending totals by category" onClick={handleGetSuggestion} disabled={writing || loadingSuggestion || expenses.length === 0}>
             {loadingSuggestion ? 'Analyzing…' : 'Get an insight →'}
           </button>
           {suggestion && <p className="suggestion-card">{suggestion}</p>}

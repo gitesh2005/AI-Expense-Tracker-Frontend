@@ -142,3 +142,13 @@ Dashboard, category and monthly totals sum integer paise. Monetary labels use ex
 | R-03 — Browser voice and receipt processing | Unconfirmed | PARTIALLY FIXED | The voice control indicates possible online processing. A mocked recognizer stops while hidden and late transcripts are discarded. The browser provider's retention and the receipt processor still require separate review. |
 
 The source and build review found no frontend financial persistence in IndexedDB, service workers, Cache Storage, analytics, or URL state. The export remains an explicit download. Disabled autofill and spellcheck reduce browser-managed exposure in the expense form, while login autocomplete remains available for password managers.
+
+## Phase 8 verification
+
+| Finding ID | Severity | Vulnerability | Previous status | Current status | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| F-07 | Medium | Receipt processing saved the extracted expense without explicit confirmation or review. | Open | PARTIALLY FIXED | Browser tests verify that choosing or canceling a file sends no request, confirming twice sends one request, valid results render as text, and four malformed success responses produce safe guidance without replaying the call. The existing API extracts and commits in the same request. |
+| F-14 | Low | An AI response could display recognizable diagnostics or present stale advice after a ledger change. See the current guards in the API client and dashboard. | Open | FIXED AND VERIFIED | The previous insight path accepted any nonempty bounded string and ignored ledger changes. Tests verify that recognizable role and stack-trace output produces local notices and delayed advice is discarded after a write. Internal text resembling valid advice still requires backend output controls. |
+| R-03 | Unconfirmed | Voice and receipt processor handling and retention. | Partially fixed | PARTIALLY FIXED | Receipt confirmation identifies the provider transfer before upload. A voice regression test verifies that a transcript cannot replace a draft without consent. Provider handling and retention remain unverified. |
+
+The backend uses the description for manual expense categorization and aggregate category totals for insights. Receipt extraction sends the image and saves the result. See [backend integration requirements](BACKEND_INTEGRATION_REQUIREMENTS.md) and [OWASP guidance on AI output handling](https://genai.owasp.org/llmrisk/llm052025-improper-output-handling/).

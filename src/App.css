@@ -172,6 +172,9 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .form-error, .notice-box { border-radius: 8px; font-size: .75rem; line-height: 1.45; margin-top: 17px; padding: 10px 12px; }
 .form-error { background: #fff1f2; color: #af4350; }
 .notice-box { background: #f0f8ff; color: #46739e; }
+.notice-box p { margin: 5px 0; overflow-wrap: anywhere; }
+.notice-box strong { overflow-wrap: anywhere; }
+.notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .session-check-page { background: #f7faf8; display: grid; min-height: 100vh; padding: 24px; place-items: center; }
 .session-check-page .ghost-button { margin-top: 12px; }
 
