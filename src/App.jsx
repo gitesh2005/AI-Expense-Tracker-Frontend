@@ -9,21 +9,23 @@ import {
   Tooltip,
 } from 'recharts';
 
-import api from './api/axiosConfig';
+import { getErrorMessage } from './api/apiErrors';
 import {
   checkSession, endSession, getSession, initialSessionExpired,
   onSessionStorageChange, SESSION_ENDED_EVENT, startSession,
 } from './api/authStorage';
+import {
+  archiveExpenses, authenticate, createExpense, deleteArchive, deleteExpense,
+  downloadExpenses, getInsight, listArchives, listExpenses, updateCategory, uploadScreenshot,
+} from './api/expenseApi';
 import './App.css';
 
 const COLORS = ['#79e2b0', '#7aa7ff', '#f6b86b', '#ef87a7', '#b393ff', '#70d7e5', '#c49b84'];
 const CATEGORIES = ['Food', 'Travel', 'Shopping', 'Bills', 'Entertainment', 'Health', 'Other'];
 const SUPPORTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
-const SPREADSHEET_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const SESSION_EXPIRED_NOTICE = 'Your session expired. Please sign in again.';
 const MAX_TIMER_DELAY = 2_147_483_647;
-const SESSION_CHECK_TIMEOUT_MS = 15_000;
 
 const currency = new Intl.NumberFormat('en-IN', {
   style: 'currency',
@@ -49,15 +51,8 @@ function displayText(value, fallback = '') {
   return typeof value === 'string' && value !== '' ? value : fallback;
 }
 
-function getErrorMessage(error, fallback) {
-  if (error?.code === 'ERR_NETWORK' || (error?.request && !error?.response)) {
-    return 'Unable to reach the API. Try again in a moment.';
-  }
-  return fallback;
-}
-
 function getAuthErrorMessage(error, isRegistering) {
-  const status = error?.response?.status;
+  const status = error?.status;
   if (status === 401 && !isRegistering) {
     return 'The email or password is incorrect.';
   }
@@ -135,14 +130,14 @@ function AuthScreen({ onAuthenticated, notice }) {
     setError('');
 
     try {
-      const response = await api.post(`/auth/${isRegistering ? 'register' : 'login'}`, {
+      const auth = await authenticate(mode, {
         email: normalizedEmail,
         password,
-      }, { signal: controller.signal });
+      }, controller.signal);
       if (controller.signal.aborted) {
         return;
       }
-      const session = startSession(response.data);
+      const session = startSession(auth);
       if (!session) {
         setError('The server did not return a valid session. Please try again.');
         return;
@@ -321,12 +316,9 @@ function SessionGate({ session }) {
     let mounted = true;
     const timer = window.setTimeout(async () => {
       try {
-        const response = await api.get('/expenses', { signal, timeout: SESSION_CHECK_TIMEOUT_MS });
-        if (!Array.isArray(response.data)) {
-          throw new Error('Invalid expense response.');
-        }
+        const verifiedExpenses = await listExpenses(signal);
         if (mounted && checkSession(session) && !signal.aborted) {
-          setExpenses(response.data);
+          setExpenses(verifiedExpenses);
         }
       } catch (requestError) {
         if (mounted && !signal.aborted) {
@@ -371,7 +363,9 @@ function Dashboard({ session, initialExpenses }) {
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [writing, setWriting] = useState(false);
   const [loadingData, setLoadingData] = useState(true);
+  const [dataOutOfDate, setDataOutOfDate] = useState(false);
   const [error, setError] = useState(null);
   const [isListening, setIsListening] = useState(false);
   const [suggestion, setSuggestion] = useState('');
@@ -380,16 +374,30 @@ function Dashboard({ session, initialExpenses }) {
   const [uploadingScreenshot, setUploadingScreenshot] = useState(false);
   const [editingCategoryId, setEditingCategoryId] = useState(null);
   const recognitionRef = useRef(null);
+  const mutationPending = useRef(false);
+  const readPending = useRef({ export: false, insight: false });
+  const archiveRead = useRef(0);
   const { signal } = session.controller;
 
   const fetchExpenses = useCallback(async () => {
-    const response = await api.get('/expenses', { signal });
-    setExpenses(Array.isArray(response.data) ? response.data : []);
+    const records = await listExpenses(signal);
+    if (!signal.aborted) {
+      setExpenses(records);
+    }
   }, [signal]);
 
   const fetchArchives = useCallback(async () => {
-    const response = await api.get('/expenses/archives', { signal });
-    setArchives(Array.isArray(response.data) ? response.data : []);
+    const request = ++archiveRead.current;
+    try {
+      const records = await listArchives(signal);
+      if (request === archiveRead.current && !signal.aborted) {
+        setArchives(records);
+      }
+    } catch (requestError) {
+      if (request === archiveRead.current) {
+        throw requestError;
+      }
+    }
   }, [signal]);
 
   useEffect(() => {
@@ -397,7 +405,8 @@ function Dashboard({ session, initialExpenses }) {
     const loadData = () => {
       fetchArchives()
         .catch((requestError) => {
-          if (active && requestError.response?.status !== 401) {
+          if (active && !signal.aborted) {
+            setDataOutOfDate(true);
             setError(getErrorMessage(requestError, 'Could not load your archives. Please refresh and try again.'));
           }
         })
@@ -413,7 +422,7 @@ function Dashboard({ session, initialExpenses }) {
       active = false;
       window.clearTimeout(loadTimer);
     };
-  }, [fetchArchives]);
+  }, [fetchArchives, signal]);
 
   useEffect(() => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -448,11 +457,7 @@ function Dashboard({ session, initialExpenses }) {
     let currentMonthTotal = 0;
 
     expenses.forEach((expense) => {
-      const value = Number.parseFloat(expense.amount);
-      if (!Number.isFinite(value)) {
-        return;
-      }
-
+      const value = expense.amount;
       const category = displayText(expense.category, 'Other');
       categoryTotals.set(category, (categoryTotals.get(category) ?? 0) + value);
       totalSpent += value;
@@ -504,8 +509,46 @@ function Dashboard({ session, initialExpenses }) {
     }
   };
 
+  const performMutation = async (write, refresh, failureMessage) => {
+    if (mutationPending.current || signal.aborted) {
+      return;
+    }
+    mutationPending.current = true;
+    setWriting(true);
+    setError(null);
+    let confirmed = false;
+    try {
+      await write();
+      confirmed = true;
+      if (!signal.aborted) {
+        await refresh();
+      }
+    } catch (requestError) {
+      if (signal.aborted) {
+        return;
+      }
+      if (confirmed) {
+        setDataOutOfDate(true);
+        setError('Your change was saved. Refresh the page to update your dashboard.');
+      } else if (['network', 'timeout', 'server'].includes(requestError?.kind)) {
+        setDataOutOfDate(true);
+        const uncertain = 'The API did not confirm this change. Refresh your data before trying again.';
+        setError(typeof requestError.retryAt === 'number'
+          ? `${getErrorMessage(requestError, failureMessage)} ${uncertain}` : uncertain);
+      } else {
+        setError(getErrorMessage(requestError, failureMessage));
+      }
+    } finally {
+      mutationPending.current = false;
+      setWriting(false);
+    }
+  };
+
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (mutationPending.current) {
+      return;
+    }
     const numericAmount = Number(amount);
     if (!description.trim() || !Number.isFinite(numericAmount) || numericAmount <= 0) {
       setError('Enter a description and a positive amount.');
@@ -513,116 +556,86 @@ function Dashboard({ session, initialExpenses }) {
     }
 
     setSubmitting(true);
-    setError(null);
     try {
-      await api.post('/expenses', { description: description.trim(), amount: numericAmount }, { signal });
-      setDescription('');
-      setAmount('');
-      await fetchExpenses();
-    } catch (requestError) {
-      if (requestError.response?.status !== 401) {
-        setError(getErrorMessage(requestError, 'Failed to add expense. Please try again.'));
-      }
+      await performMutation(
+        () => createExpense({ description: description.trim(), amount: numericAmount }, signal),
+        () => {
+          setDescription('');
+          setAmount('');
+          return fetchExpenses();
+        },
+        'Failed to add expense. Please try again.',
+      );
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleDelete = async (id) => {
-    try {
-      await api.delete(`/expenses/${id}`, { signal });
-      await fetchExpenses();
-    } catch (requestError) {
-      if (requestError.response?.status !== 401) {
-        setError(getErrorMessage(requestError, 'Failed to delete that expense.'));
-      }
-    }
-  };
+  const handleDelete = (id) => performMutation(
+    () => deleteExpense(id, signal), fetchExpenses, 'Failed to delete that expense.',
+  );
 
-  const handleDeleteArchive = async (id) => {
-    if (!window.confirm('Delete this monthly record permanently?')) {
-      return;
-    }
-
-    try {
-      await api.delete(`/expenses/archives/${id}`, { signal });
-      await fetchArchives();
-    } catch (requestError) {
-      if (requestError.response?.status !== 401) {
-        setError(getErrorMessage(requestError, 'Failed to delete the monthly record.'));
-      }
+  const handleDeleteArchive = (id) => {
+    if (!mutationPending.current && window.confirm('Delete this monthly record permanently?')) {
+      void performMutation(() => deleteArchive(id, signal), fetchArchives, 'Failed to delete the monthly record.');
     }
   };
 
   const handleScreenshotUpload = async (event) => {
-    const file = event.target.files[0];
-    if (!file) {
+    const input = event.currentTarget;
+    const file = input.files[0];
+    if (!file || mutationPending.current) {
       return;
     }
-
     if (!SUPPORTED_IMAGE_TYPES.has(file.type) || file.size > MAX_SCREENSHOT_BYTES) {
       setError('Choose a PNG, JPEG, or WebP image no larger than 5 MB.');
-      event.target.value = null;
+      input.value = '';
       return;
     }
 
     setUploadingScreenshot(true);
-    setError(null);
-    const formData = new FormData();
-    formData.append('image', file);
-
     try {
-      // Axios/browser adds the multipart boundary automatically for FormData.
-      await api.post('/expenses/from-screenshot', formData, { signal });
-      await fetchExpenses();
-    } catch (requestError) {
-      if (requestError.response?.status !== 401) {
-        setError(getErrorMessage(requestError, 'Failed to read the screenshot. Try again or add it manually.'));
-      }
+      await performMutation(
+        () => uploadScreenshot(file, signal), fetchExpenses, 'Failed to read the screenshot. Try again or add it manually.',
+      );
     } finally {
       setUploadingScreenshot(false);
-      event.target.value = null;
+      input.value = '';
     }
   };
 
-  const handleCategoryChange = async (id, newCategory) => {
-    try {
-      await api.put(`/expenses/${id}/category`, { category: newCategory }, { signal });
+  const handleCategoryChange = (id, category) => performMutation(
+    () => updateCategory(id, category, signal),
+    () => {
       setEditingCategoryId(null);
-      await fetchExpenses();
-    } catch (requestError) {
-      if (requestError.response?.status !== 401) {
-        setError(getErrorMessage(requestError, 'Failed to update the category.'));
-      }
-    }
-  };
+      return fetchExpenses();
+    },
+    'Failed to update the category.',
+  );
 
-  const handleClearAll = async () => {
-    if (!window.confirm('This will delete ALL expenses and archive this month. Continue?')) {
-      return;
-    }
-
-    try {
-      await api.delete('/expenses', { signal });
-      await Promise.all([fetchExpenses(), fetchArchives()]);
-      setSuggestion('');
-    } catch (requestError) {
-      if (requestError.response?.status !== 401) {
-        setError(getErrorMessage(requestError, 'Failed to clear expenses.'));
-      }
+  const handleClearAll = () => {
+    if (!mutationPending.current && window.confirm('This will delete ALL expenses and archive this month. Continue?')) {
+      void performMutation(
+        () => archiveExpenses(signal),
+        async () => {
+          setSuggestion('');
+          await Promise.all([fetchExpenses(), fetchArchives()]);
+        },
+        'Failed to clear expenses.',
+      );
     }
   };
 
   const handleExport = async () => {
+    if (readPending.current.export) {
+      return;
+    }
+    readPending.current.export = true;
     setExporting(true);
+    setError(null);
     try {
-      const response = await api.get('/expenses/export', { responseType: 'blob', signal });
+      const spreadsheet = await downloadExpenses(signal);
       if (signal.aborted) {
-        return;
-      }
-      const spreadsheet = response.data;
-      if (!(spreadsheet instanceof Blob) || spreadsheet.type !== SPREADSHEET_TYPE || !spreadsheet.size) {
-        setError('The API did not return a spreadsheet. Please try again.');
         return;
       }
 
@@ -638,29 +651,33 @@ function Dashboard({ session, initialExpenses }) {
         URL.revokeObjectURL(url);
       }
     } catch (requestError) {
-      if (requestError.response?.status !== 401) {
+      if (!signal.aborted) {
         setError(getErrorMessage(requestError, 'Failed to export your expenses.'));
       }
     } finally {
+      readPending.current.export = false;
       setExporting(false);
     }
   };
 
   const handleGetSuggestion = async () => {
+    if (readPending.current.insight) {
+      return;
+    }
+    readPending.current.insight = true;
     setLoadingSuggestion(true);
+    setError(null);
     try {
-      const response = await api.get('/expenses/insights', { signal });
-      const nextSuggestion = displayText(response.data?.suggestion);
-      if (!nextSuggestion) {
-        setError('No insight was returned. Please try again.');
-        return;
+      const nextSuggestion = await getInsight(signal);
+      if (!signal.aborted) {
+        setSuggestion(nextSuggestion);
       }
-      setSuggestion(nextSuggestion);
     } catch (requestError) {
-      if (requestError.response?.status !== 401) {
+      if (!signal.aborted) {
         setError(getErrorMessage(requestError, 'Could not generate an insight right now.'));
       }
     } finally {
+      readPending.current.insight = false;
       setLoadingSuggestion(false);
     }
   };
@@ -668,6 +685,12 @@ function Dashboard({ session, initialExpenses }) {
   const recentExpenses = [...expenses].reverse();
   const maxMonthlyValue = Math.max(...metrics.monthlyData.map((item) => item.value), 1);
   const userEmail = displayText(session.email, 'Your account');
+  let dataStatus = '● Data is up to date';
+  if (dataOutOfDate) {
+    dataStatus = 'Data may be out of date';
+  } else if (loadingData || writing) {
+    dataStatus = 'Syncing your data…';
+  }
 
   return (
     <div className="app-shell">
@@ -692,7 +715,7 @@ function Dashboard({ session, initialExpenses }) {
             <h1>Make every expense count.</h1>
             <p className="page-subtitle">A calm, clear view of where your money is going.</p>
           </div>
-          <div className="data-status">{loadingData ? 'Syncing your data…' : '● Data is up to date'}</div>
+          <div className="data-status">{dataStatus}</div>
         </section>
 
         {error && <div className="app-error" role="alert">{error}<button type="button" onClick={() => setError(null)}>×</button></div>}
@@ -797,16 +820,16 @@ function Dashboard({ session, initialExpenses }) {
           </div>
           <form onSubmit={handleSubmit} className="expense-form">
             <div className="input-with-mic">
-              <input type="text" placeholder="What did you spend on?" value={description} onChange={(event) => setDescription(event.target.value)} />
-              <button type="button" className={`mic-btn ${isListening ? 'listening' : ''}`} onClick={handleMicClick} title="Speak your expense" aria-label="Speak your expense">
+              <input type="text" placeholder="What did you spend on?" value={description} onChange={(event) => setDescription(event.target.value)} disabled={submitting} />
+              <button type="button" className={`mic-btn ${isListening ? 'listening' : ''}`} onClick={handleMicClick} title="Speak your expense" aria-label="Speak your expense" disabled={submitting}>
                 {isListening ? '🔴' : '🎤'}
               </button>
             </div>
-            <input type="number" placeholder="Amount (₹)" min="0.01" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} />
-            <button type="submit" className="primary-button add-btn" disabled={submitting}>{submitting ? 'Categorizing…' : 'Add expense'}</button>
+            <input type="number" placeholder="Amount (₹)" min="0.01" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} disabled={submitting} />
+            <button type="submit" className="primary-button add-btn" disabled={writing}>{submitting ? 'Categorizing…' : 'Add expense'}</button>
             <label className="upload-btn">
               {uploadingScreenshot ? '📤 Reading…' : '📸 Receipt'}
-               <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleScreenshotUpload} disabled={uploadingScreenshot} />
+               <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleScreenshotUpload} disabled={writing} />
             </label>
           </form>
           {isListening && <p className="listening-text">🎙️ Listening… speak now</p>}
@@ -840,12 +863,12 @@ function Dashboard({ session, initialExpenses }) {
                       <div className="exp-left">
                         <span className="exp-desc">{displayText(expense.description)}</span>
                         <div className="expense-meta">
-                          <span className={`exp-category cat-${categoryStyle.toLowerCase()}`} onClick={() => setEditingCategoryId(expense.id)} title="Click to change category">{category} · edit</span>
+                        <span className={`exp-category cat-${categoryStyle.toLowerCase()}`} onClick={() => { if (!writing) setEditingCategoryId(expense.id); }} title="Click to change category">{category} · edit</span>
                           {getDateForExpense(expense) && <time dateTime={expense.expenseDate}>{getDateForExpense(expense).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</time>}
                         </div>
-                        {editingCategoryId === expense.id && <select className="category-select" value={category} onChange={(event) => handleCategoryChange(expense.id, event.target.value)} onBlur={() => setEditingCategoryId(null)} autoFocus>{CATEGORIES.map((name) => <option key={name} value={name}>{name}</option>)}</select>}
+                        {editingCategoryId === expense.id && <select className="category-select" value={category} onChange={(event) => handleCategoryChange(expense.id, event.target.value)} onBlur={() => setEditingCategoryId(null)} disabled={writing} autoFocus>{CATEGORIES.map((name) => <option key={name} value={name}>{name}</option>)}</select>}
                       </div>
-                      <div className="exp-right"><span className="exp-amount">{formatMoney(Number(expense.amount))}</span><button className="delete-btn" type="button" onClick={() => handleDelete(expense.id)} title="Delete expense">×</button></div>
+                      <div className="exp-right"><span className="exp-amount">{formatMoney(expense.amount)}</span><button className="delete-btn" type="button" onClick={() => handleDelete(expense.id)} title="Delete expense" disabled={writing}>×</button></div>
                     </li>
                   );
                 })}
@@ -860,11 +883,11 @@ function Dashboard({ session, initialExpenses }) {
                 {[...archives].reverse().map((archive, index, visibleArchives) => {
                   const previous = visibleArchives[index + 1];
                   const diff = previous?.totalAmount ? (((archive.totalAmount - previous.totalAmount) / previous.totalAmount) * 100).toFixed(1) : null;
-                  return <div key={archive.id} className="archive-card"><button className="archive-delete-btn" type="button" onClick={() => handleDeleteArchive(archive.id)} title="Delete this record">×</button><h3>{displayText(archive.monthLabel, 'Monthly archive')}</h3><p className="archive-total">{formatMoney(Number(archive.totalAmount))}</p>{diff !== null && <p className={`archive-diff ${Number(diff) > 0 ? 'up' : 'down'}`}>{Number(diff) > 0 ? '↑' : '↓'} {Math.abs(diff)}% vs previous</p>}</div>;
+                  return <div key={archive.id} className="archive-card"><button className="archive-delete-btn" type="button" onClick={() => handleDeleteArchive(archive.id)} title="Delete this record" disabled={writing}>×</button><h3>{displayText(archive.monthLabel, 'Monthly archive')}</h3><p className="archive-total">{formatMoney(archive.totalAmount)}</p>{diff !== null && <p className={`archive-diff ${Number(diff) > 0 ? 'up' : 'down'}`}>{Number(diff) > 0 ? '↑' : '↓'} {Math.abs(diff)}% vs previous</p>}</div>;
                 })}
               </div>
             )}
-            <button className="clear-btn" type="button" onClick={handleClearAll} disabled={expenses.length === 0}>Archive & clear current month</button>
+            <button className="clear-btn" type="button" onClick={handleClearAll} disabled={writing || expenses.length === 0}>Archive & clear current month</button>
           </article>
         </section>
 

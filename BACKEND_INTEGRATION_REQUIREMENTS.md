@@ -13,9 +13,23 @@ The frontend uses the existing authenticated `GET /api/expenses` response to ope
 ## CORS, API errors and uploads
 
 - The frontend's cross-origin bearer requests require the deployed Netlify origin on the backend CORS allowlist, with `Authorization` and `Content-Type` allowed and support for the applicable HTTP methods and preflight. Live preflights verified these headers for login, registration and protected expense retrieval from the production Netlify origin. Successful end-to-end testing with an authorized account and the release candidate is still required before the final production merge.
-- A 401 from a protected endpoint ends the active frontend session. A 401 on login remains an ordinary sign-in failure. Frontend notices use local text. Structured error and rate-limit handling will be addressed in Phase 5. If the backend supplies `Retry-After`, expose it to the browser with `Access-Control-Expose-Headers` for cross-origin calls.
+- A 401 from a protected endpoint ends the active frontend session. A 401 on login remains an ordinary sign-in failure. The frontend maps status codes to local messages and drops raw error payloads and request metadata before errors reach the UI.
+- The client never automatically replays a request. After 429 or 503, a valid `Retry-After` delay or HTTP date blocks early manual requests to the same method and path in the signed-in session or unauthenticated page that received it. A 429 with an unavailable or malformed header uses a five-second fallback. Expose `Retry-After` on cross-origin rate-limit and service-unavailable responses if the backend sends it. Live rate-limited responses and header visibility remain unverified. [MDN Retry-After](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After) · [MDN header exposure](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Expose-Headers)
 - The reviewed receipt endpoint accepts a multipart image part named `image`, up to 5 MiB, for PNG, JPEG and WebP. It currently creates the expense as part of extraction. An editable pre-save preview needs a backend extraction-only operation. The backend must independently enforce authorization, upload size, file bytes and signature, format, and dimensions.
 - The existing expense, archive, insight and export routes are recorded in [SECURITY_AUDIT.md](SECURITY_AUDIT.md). Browser session cleanup cannot revoke a bearer token or dictate server cache retention. Sensitive responses require appropriate backend cache directives.
+
+## Frontend API handling
+
+| Operation | Frontend deadline | Response handling |
+| --- | --- | --- |
+| Login and registration | 60 seconds | Check the auth response and JWT shape. The longer deadline allows for a Render cold start. |
+| Lists, single deletions and category updates | 15 seconds | Validate list data before display. Mutation response bodies are unused. |
+| Expense creation, AI insights, bulk archival and XLSX export | 45 seconds | Confirm writes by HTTP status, validate insight text and require a non-empty XLSX Blob for export. |
+| Receipt extraction | 75 seconds | Send one multipart image. The backend may perform consecutive extraction and categorization calls. |
+
+Expense and archive lists accept up to 1000 rows, the backend's default page size. The frontend rejects malformed rows and duplicate record IDs before using a snapshot. It accepts finite amounts and legacy decimal strings, and supports missing dates and the legacy expense `date` alias. Record IDs must be safe opaque path segments. The frontend validates the fields it consumes and discards unused archive fields, including the owner and category breakdown.
+
+The dashboard serializes writes within a session and preserves the last validated data if a refresh fails. A confirmed write followed by a failed refresh is reported as a saved change. An ambiguous network or timeout failure prompts the user to check the ledger before retrying. Cross-tab and server-side idempotency would require a documented backend contract.
 
 ## Future HttpOnly-cookie option
 

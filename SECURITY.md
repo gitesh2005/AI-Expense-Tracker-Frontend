@@ -24,6 +24,7 @@ On `pagehide`, the app aborts in-flight requests and removes private UI. On rest
 ## Rendering and secrets
 
 - Render descriptions, profile values, receipt results, summaries and other external text as React text. Keep URLs and CSS class names under application control.
+- Use the centralized API client for approved endpoints and validate response fields before using them. Show local error messages and avoid exposing response bodies, request metadata or auth headers through logs or the UI.
 - Keep passwords, tokens and financial records out of routes, query parameters, console output, analytics, persistent browser storage and shared test fixtures. Use mock credentials in tests.
 - Treat all client-side build variables as public. Keep signing keys, database credentials and AI provider keys in backend secret storage.
 

@@ -1,0 +1,140 @@
+import { ApiError } from './apiErrors';
+import api from './axiosConfig';
+
+const RECORD_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const DECIMAL = /^-?\d+(?:\.\d+)?$/;
+const SPREADSHEET_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const MAX_SAFE_MONEY = Number.MAX_SAFE_INTEGER / 100;
+const MAX_LIST_ROWS = 1000;
+const AUTH_TIMEOUT_MS = 60_000;
+const AI_TIMEOUT_MS = 45_000;
+const RECEIPT_TIMEOUT_MS = 75_000;
+const BULK_TIMEOUT_MS = 45_000;
+
+function invalidResponse(message = 'The API returned unreadable data. Please try again.') {
+  return new ApiError(message, { kind: 'invalid-response' });
+}
+
+function recordId(value) {
+  if (typeof value !== 'string' || !RECORD_ID.test(value)) {
+    throw new ApiError('The record could not be identified. Refresh your data and try again.');
+  }
+  return value;
+}
+
+function readDate(value) {
+  if (value == null) {
+    return null;
+  }
+  if (typeof value === 'string' && ISO_DATE.test(value)) {
+    const parsed = new Date(`${value}T00:00:00Z`);
+    if (Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value) {
+      return value;
+    }
+  }
+  throw invalidResponse();
+}
+
+function readMoney(value) {
+  const amount = typeof value === 'string' && value.length <= 32 && DECIMAL.test(value)
+    ? Number(value) : value;
+  if (!Number.isFinite(amount) || Math.abs(amount) > MAX_SAFE_MONEY) {
+    throw invalidResponse();
+  }
+  return amount;
+}
+
+function readExpense(row) {
+  if (typeof row?.description !== 'string' || (row.category != null && typeof row.category !== 'string')) {
+    throw invalidResponse();
+  }
+  return {
+    id: recordId(row.id),
+    description: row.description,
+    category: row.category ?? 'Other',
+    amount: readMoney(row.amount),
+    expenseDate: readDate(row.expenseDate ?? row.date),
+  };
+}
+
+function readArchive(row) {
+  if (typeof row?.monthLabel !== 'string') {
+    throw invalidResponse();
+  }
+  return { id: recordId(row.id), monthLabel: row.monthLabel, totalAmount: readMoney(row.totalAmount) };
+}
+
+function readList(value, readRow) {
+  if (!Array.isArray(value) || value.length > MAX_LIST_ROWS) {
+    throw invalidResponse();
+  }
+  const records = value.map(readRow);
+  if (new Set(records.map((row) => row.id)).size !== records.length) {
+    throw invalidResponse();
+  }
+  return records;
+}
+
+export async function authenticate(mode, credentials, signal) {
+  const path = mode === 'register' ? '/auth/register' : '/auth/login';
+  const { data } = await api.post(path, credentials, { signal, timeout: AUTH_TIMEOUT_MS });
+  if (typeof data?.token !== 'string' || typeof data.user?.email !== 'string' || !data.user.email
+    || data.user.email.length > 254) {
+    throw invalidResponse('The server did not return a valid session. Please try again.');
+  }
+  return { token: data.token, user: { email: data.user.email } };
+}
+
+export async function listExpenses(signal) {
+  const { data } = await api.get('/expenses', { signal });
+  return readList(data, readExpense);
+}
+
+export async function listArchives(signal) {
+  const { data } = await api.get('/expenses/archives', { signal });
+  return readList(data, readArchive);
+}
+
+// Confirm writes by their HTTP status. The dashboard reloads the validated account data.
+export function createExpense(expense, signal) {
+  return api.post('/expenses', expense, { signal, timeout: AI_TIMEOUT_MS });
+}
+
+export function deleteExpense(id, signal) {
+  return api.delete(`/expenses/${recordId(id)}`, { signal });
+}
+
+export function deleteArchive(id, signal) {
+  return api.delete(`/expenses/archives/${recordId(id)}`, { signal });
+}
+
+export function uploadScreenshot(image, signal) {
+  const formData = new FormData();
+  formData.append('image', image);
+  return api.post('/expenses/from-screenshot', formData, { signal, timeout: RECEIPT_TIMEOUT_MS });
+}
+
+export function updateCategory(id, category, signal) {
+  return api.put(`/expenses/${recordId(id)}/category`, { category }, { signal });
+}
+
+export function archiveExpenses(signal) {
+  return api.delete('/expenses', { signal, timeout: BULK_TIMEOUT_MS });
+}
+
+export async function downloadExpenses(signal) {
+  const { data } = await api.get('/expenses/export', { signal, timeout: BULK_TIMEOUT_MS, responseType: 'blob' });
+  if (!(data instanceof Blob) || data.type !== SPREADSHEET_TYPE || !data.size) {
+    throw invalidResponse('The API did not return a spreadsheet. Please try again.');
+  }
+  return data;
+}
+
+export async function getInsight(signal) {
+  const { data } = await api.get('/expenses/insights', { signal, timeout: AI_TIMEOUT_MS });
+  if (typeof data?.suggestion !== 'string' || !data.suggestion.trim() || data.suggestion.length > 32768) {
+    throw invalidResponse('No insight was returned. Please try again.');
+  }
+  return data.suggestion;
+}

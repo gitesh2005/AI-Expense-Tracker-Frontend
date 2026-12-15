@@ -56,3 +56,16 @@ The session cases covered login, registration, bearer request headers, reload, i
 | `git diff --check` | Passed. |
 
 The new cases cover signed-out navigation with a redirect-like parameter, delayed session verification, retry after a verification error, a real opener tab, cloned-tab storage and independent sign-ins, actual Back navigation after logout, DOM removal before simulated cache restoration, rejection of a changed session on restore, and pending sign-in cancellation. The browser-history tests programmatically fire persisted page events to verify the app's back/forward cache handling. They do not establish that every browser caches a page in the same way. Cloning tab storage simulates browser duplication. The tests used no production credentials or records, and end-to-end live integration remains required before merge.
+
+## Phase 5 — Secure backend API integration
+
+| Command or check | Result |
+| --- | --- |
+| `npm.cmd test` | 51 executed, 51 passed, 0 failed, 0 skipped. Includes the 35 existing Chromium tests and 16 new API cases. |
+| `npm.cmd run lint` | Passed, exit 0. An initial run flagged the request-time clock check inside the React component. The check was removed from the component and lint passed on rerun. |
+| `npm.cmd run build` | Passed, exit 0. Vite transformed 649 modules. The 631.24 kB JavaScript bundle retained the existing chunk-size warning. |
+| Live HTTP probes | Initial requests timed out. The follow-up health GET returned HTTP 200. A credential-free expense GET returned HTTP 401 with CORS for the Netlify frontend. |
+| Live CORS preflights | All 12 OPTIONS requests returned HTTP 200 with the expected origin, method and requested headers. Covered login, registration, expense list and creation, category update, single and bulk deletion, archive retrieval and deletion, receipt upload, insights and export. |
+| `git diff --check` | Passed. |
+
+The new browser cases verified safe status messages, retention of a session on 403, recovery from a deadline or network failure, 429 handling, delay and date `Retry-After` values, and the fallback for malformed headers. They also covered strict response shapes, unsafe or duplicate IDs, date and amount parsing, export and multipart compatibility, safe error objects, one in-flight write, and a failed refresh after a confirmed save. No production credentials or state-changing production requests were used. Visibility of `Retry-After` on an actual cross-origin 429 or 503 and authenticated end-to-end production testing remain pending.

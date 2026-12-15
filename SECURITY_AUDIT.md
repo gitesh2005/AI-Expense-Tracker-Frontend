@@ -113,3 +113,14 @@ Phase 3 authentication changes passed 26 Chromium tests against mocked responses
 | R-02 | PARTIALLY FIXED | Private DOM is removed on `pagehide` and a restored document checks and revalidates the current session. Browser-managed snapshots, other browser engines, and live API cache directives remain verification limits. Sensitive caching remains in Phase 7. |
 
 The guard uses the existing protected expense route and skips independent archive loading until it succeeds. A transient error keeps the dashboard closed until the user retries or signs out. The app continues to use its existing single-page view and does not take redirect destinations from URL parameters.
+
+## Phase 5 verification
+
+| Finding | Result | Evidence and remaining work |
+| --- | --- | --- |
+| F-04 | FIXED AND VERIFIED | The frontend client enforces the approved origin and HTTPS in production, validates record IDs, uses finite deadlines, and strips raw Axios errors before they reach the UI. Tests exercised safe HTTP notices and blocked early retries. Actual cross-origin exposure of `Retry-After` on a live rate-limited response remains a backend verification item. |
+| F-05 | FIXED AND VERIFIED | Account, expense, archive, insight and export fields are validated before use. Invalid or duplicate ledger entries and malformed dates and amounts were rejected in Chromium. Financial input precision and rounding improvements remain in Phase 6. |
+| F-06 | PARTIALLY FIXED | A synchronous mutation guard serializes expense and archive writes. The browser suite verified duplicate form events produce one request and that an ambiguous network failure preserves the draft. Input bounds and deletion confirmation work remain in their approved phases. |
+| R-04 | PARTIALLY FIXED | A credential-free Render retry returned HTTP 200 for health and all 12 route/method CORS preflights for the production Netlify origin. Authenticated acceptance and live rate-limit handling remain unverified. |
+
+Phase 5 preserved the current API routes and added no backend requirements for basic compatibility. Successful authenticated testing against the live backend remains mandatory before the production merge.

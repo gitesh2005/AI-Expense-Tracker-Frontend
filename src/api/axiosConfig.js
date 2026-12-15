@@ -1,5 +1,6 @@
 import axios from 'axios';
 
+import { ApiError, requestError, retryDeadline } from './apiErrors';
 import { checkSession, endSession, getSession } from './authStorage';
 
 const PRODUCTION_API = 'https://ai-expense-tracker-ow9p.onrender.com/api';
@@ -9,8 +10,36 @@ const approvedBase = new URL(
   window.location.origin,
 );
 const PUBLIC_PATHS = new Set(['/api/auth/login', '/api/auth/register']);
+const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_RATE_LIMIT_MS = 5_000;
+const publicCooldowns = new Map();
+const sessionCooldowns = new WeakMap();
+const cooldownScopes = new WeakMap();
 
-const api = axios.create({ baseURL });
+const api = axios.create({ baseURL, timeout: DEFAULT_TIMEOUT_MS });
+
+function applyCooldown(config, destination, session) {
+  let cooldowns = publicCooldowns;
+  if (session) {
+    if (!sessionCooldowns.has(session)) {
+      sessionCooldowns.set(session, new Map());
+    }
+    cooldowns = sessionCooldowns.get(session);
+  }
+
+  const now = Date.now();
+  for (const [key, limit] of cooldowns) {
+    if (limit.retryAt <= now) {
+      cooldowns.delete(key);
+    }
+  }
+  const key = `${config.method} ${destination.pathname}`;
+  const limit = cooldowns.get(key);
+  if (limit) {
+    throw new ApiError('', { ...limit, kind: 'cooldown' });
+  }
+  cooldownScopes.set(config, { key, cooldowns });
+}
 
 api.interceptors.request.use((config) => {
   const configuredBase = new URL(baseURL, window.location.origin);
@@ -21,7 +50,7 @@ api.interceptors.request.use((config) => {
     || destination.origin !== approvedBase.origin
     || !destination.pathname.startsWith(`${approvedBase.pathname}/`)
     || destination.username || destination.password || destination.hash) {
-    throw new Error('The API destination is unavailable.');
+    throw new ApiError('The API destination is unavailable.');
   }
 
   config.url = destination.href;
@@ -35,6 +64,7 @@ api.interceptors.request.use((config) => {
   config.headers.delete('Authorization');
 
   if (PUBLIC_PATHS.has(destination.pathname)) {
+    applyCooldown(config, destination);
     return config;
   }
 
@@ -44,6 +74,7 @@ api.interceptors.request.use((config) => {
     throw new axios.CanceledError('The session is no longer active.');
   }
 
+  applyCooldown(config, destination, session);
   config.signal = session.controller.signal;
   config.headers.set('Authorization', `Bearer ${session.token}`);
   return config;
@@ -56,7 +87,21 @@ api.interceptors.response.use(
     if (error.response?.status === 401 && session && error.config?.signal === session.controller.signal) {
       endSession(session, 'expired');
     }
-    return Promise.reject(error);
+    const status = error.response?.status;
+    const scope = error.config && cooldownScopes.get(error.config);
+    let retryAt;
+    if (scope && (status === 429 || status === 503)) {
+      const now = Date.now();
+      retryAt = retryDeadline(error.response.headers.get('retry-after'), now);
+      if (retryAt === undefined && status === 429) {
+        retryAt = now + DEFAULT_RATE_LIMIT_MS;
+      }
+      const existing = scope.cooldowns.get(scope.key);
+      if (retryAt > now && (!existing || existing.retryAt < retryAt)) {
+        scope.cooldowns.set(scope.key, { status, retryAt });
+      }
+    }
+    throw error instanceof ApiError ? error : requestError(error, retryAt);
   },
 );
 
