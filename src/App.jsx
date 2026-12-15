@@ -16,6 +16,7 @@ const COLORS = ['#79e2b0', '#7aa7ff', '#f6b86b', '#ef87a7', '#b393ff', '#70d7e5'
 const CATEGORIES = ['Food', 'Travel', 'Shopping', 'Bills', 'Entertainment', 'Health', 'Other'];
 const SUPPORTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
+const SPREADSHEET_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 const currency = new Intl.NumberFormat('en-IN', {
   style: 'currency',
@@ -37,18 +38,31 @@ function formatCompactMoney(value) {
   return `₹${Math.round(value)}`;
 }
 
+function displayText(value, fallback = '') {
+  return typeof value === 'string' && value !== '' ? value : fallback;
+}
+
 function getErrorMessage(error, fallback) {
-  const response = error?.response?.data;
-  if (response?.fieldErrors && typeof response.fieldErrors === 'object') {
-    return Object.values(response.fieldErrors).join(' ');
-  }
-  if (response?.message) {
-    return response.message;
-  }
   if (error?.code === 'ERR_NETWORK' || (error?.request && !error?.response)) {
-    return 'Unable to reach the API. Check that the backend is running and try again.';
+    return 'Unable to reach the API. Try again in a moment.';
   }
-  return error?.message || fallback;
+  return fallback;
+}
+
+function getAuthErrorMessage(error, isRegistering) {
+  const status = error?.response?.status;
+  if (status === 401 && !isRegistering) {
+    return 'The email or password is incorrect.';
+  }
+  if (status === 409 && isRegistering) {
+    return 'An account with this email already exists.';
+  }
+  if (status === 400 || status === 422) {
+    return 'Check your email and password and try again.';
+  }
+  return getErrorMessage(error, isRegistering
+    ? 'Unable to create your account right now. Please try again.'
+    : 'Unable to sign in right now. Please try again.');
 }
 
 function getDateForExpense(expense) {
@@ -112,7 +126,7 @@ function AuthScreen({ onAuthenticated, notice }) {
       saveStoredAuth(auth);
       onAuthenticated(auth);
     } catch (requestError) {
-      setError(getErrorMessage(requestError, 'Unable to sign in right now. Please try again.'));
+      setError(getAuthErrorMessage(requestError, isRegistering));
     } finally {
       setSubmitting(false);
     }
@@ -286,7 +300,7 @@ function App() {
   const metrics = useMemo(() => {
     const now = new Date();
     const currentKey = monthKey(now);
-    const categoryTotals = {};
+    const categoryTotals = new Map();
     const monthlyTotals = {};
     let totalSpent = 0;
     let currentMonthTotal = 0;
@@ -297,8 +311,8 @@ function App() {
         return;
       }
 
-      const category = expense.category || 'Other';
-      categoryTotals[category] = (categoryTotals[category] || 0) + value;
+      const category = displayText(expense.category, 'Other');
+      categoryTotals.set(category, (categoryTotals.get(category) ?? 0) + value);
       totalSpent += value;
 
       const date = getDateForExpense(expense);
@@ -311,7 +325,7 @@ function App() {
       }
     });
 
-    const chartData = Object.entries(categoryTotals)
+    const chartData = [...categoryTotals]
       .map(([name, value]) => ({ name, value }))
       .sort((a, b) => b.value - a.value);
     const topCategory = chartData[0];
@@ -476,14 +490,23 @@ function App() {
     setExporting(true);
     try {
       const response = await api.get('/expenses/export', { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const spreadsheet = response.data;
+      if (!(spreadsheet instanceof Blob) || spreadsheet.type !== SPREADSHEET_TYPE || !spreadsheet.size) {
+        setError('The API did not return a spreadsheet. Please try again.');
+        return;
+      }
+
       const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `expenses-${new Date().toISOString().split('T')[0]}.xlsx`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
+      const url = URL.createObjectURL(spreadsheet);
+      try {
+        link.href = url;
+        link.download = `expenses-${new Date().toISOString().split('T')[0]}.xlsx`;
+        document.body.appendChild(link);
+        link.click();
+      } finally {
+        link.remove();
+        URL.revokeObjectURL(url);
+      }
     } catch (requestError) {
       if (requestError.response?.status !== 401) {
         setError(getErrorMessage(requestError, 'Failed to export your expenses.'));
@@ -497,7 +520,12 @@ function App() {
     setLoadingSuggestion(true);
     try {
       const response = await api.get('/expenses/insights');
-      setSuggestion(response.data.suggestion);
+      const nextSuggestion = displayText(response.data?.suggestion);
+      if (!nextSuggestion) {
+        setError('No insight was returned. Please try again.');
+        return;
+      }
+      setSuggestion(nextSuggestion);
     } catch (requestError) {
       if (requestError.response?.status !== 401) {
         setError(getErrorMessage(requestError, 'Could not generate an insight right now.'));
@@ -513,7 +541,7 @@ function App() {
 
   const recentExpenses = [...expenses].reverse();
   const maxMonthlyValue = Math.max(...metrics.monthlyData.map((item) => item.value), 1);
-  const userEmail = auth.user?.email || 'Your account';
+  const userEmail = displayText(auth.user?.email, 'Your account');
 
   return (
     <div className="app-shell">
@@ -677,19 +705,24 @@ function App() {
             </div>
             {recentExpenses.length === 0 ? <p className="empty-text">No expenses yet. Your latest activity will show up here.</p> : (
               <ul className="expense-list">
-                {recentExpenses.map((expense) => (
-                  <li key={expense.id} className="expense-item">
-                    <div className="exp-left">
-                      <span className="exp-desc">{expense.description}</span>
-                      <div className="expense-meta">
-                        <span className={`exp-category cat-${(expense.category || 'other').toLowerCase()}`} onClick={() => setEditingCategoryId(expense.id)} title="Click to change category">{expense.category || 'Other'} · edit</span>
-                        {getDateForExpense(expense) && <time dateTime={expense.expenseDate}>{getDateForExpense(expense).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</time>}
+                {recentExpenses.map((expense) => {
+                  const category = displayText(expense.category, 'Other');
+                  const categoryName = category.toLowerCase();
+                  const categoryStyle = CATEGORIES.find((name) => name.toLowerCase() === categoryName) || 'Other';
+                  return (
+                    <li key={expense.id} className="expense-item">
+                      <div className="exp-left">
+                        <span className="exp-desc">{displayText(expense.description)}</span>
+                        <div className="expense-meta">
+                          <span className={`exp-category cat-${categoryStyle.toLowerCase()}`} onClick={() => setEditingCategoryId(expense.id)} title="Click to change category">{category} · edit</span>
+                          {getDateForExpense(expense) && <time dateTime={expense.expenseDate}>{getDateForExpense(expense).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</time>}
+                        </div>
+                        {editingCategoryId === expense.id && <select className="category-select" value={category} onChange={(event) => handleCategoryChange(expense.id, event.target.value)} onBlur={() => setEditingCategoryId(null)} autoFocus>{CATEGORIES.map((name) => <option key={name} value={name}>{name}</option>)}</select>}
                       </div>
-                      {editingCategoryId === expense.id && <select className="category-select" value={expense.category || 'Other'} onChange={(event) => handleCategoryChange(expense.id, event.target.value)} onBlur={() => setEditingCategoryId(null)} autoFocus>{CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}</select>}
-                    </div>
-                    <div className="exp-right"><span className="exp-amount">{formatMoney(Number(expense.amount))}</span><button className="delete-btn" type="button" onClick={() => handleDelete(expense.id)} title="Delete expense">×</button></div>
-                  </li>
-                ))}
+                      <div className="exp-right"><span className="exp-amount">{formatMoney(Number(expense.amount))}</span><button className="delete-btn" type="button" onClick={() => handleDelete(expense.id)} title="Delete expense">×</button></div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </article>
@@ -701,7 +734,7 @@ function App() {
                 {[...archives].reverse().map((archive, index, visibleArchives) => {
                   const previous = visibleArchives[index + 1];
                   const diff = previous?.totalAmount ? (((archive.totalAmount - previous.totalAmount) / previous.totalAmount) * 100).toFixed(1) : null;
-                  return <div key={archive.id} className="archive-card"><button className="archive-delete-btn" type="button" onClick={() => handleDeleteArchive(archive.id)} title="Delete this record">×</button><h3>{archive.monthLabel}</h3><p className="archive-total">{formatMoney(Number(archive.totalAmount))}</p>{diff !== null && <p className={`archive-diff ${Number(diff) > 0 ? 'up' : 'down'}`}>{Number(diff) > 0 ? '↑' : '↓'} {Math.abs(diff)}% vs previous</p>}</div>;
+                  return <div key={archive.id} className="archive-card"><button className="archive-delete-btn" type="button" onClick={() => handleDeleteArchive(archive.id)} title="Delete this record">×</button><h3>{displayText(archive.monthLabel, 'Monthly archive')}</h3><p className="archive-total">{formatMoney(Number(archive.totalAmount))}</p>{diff !== null && <p className={`archive-diff ${Number(diff) > 0 ? 'up' : 'down'}`}>{Number(diff) > 0 ? '↑' : '↓'} {Math.abs(diff)}% vs previous</p>}</div>;
                 })}
               </div>
             )}

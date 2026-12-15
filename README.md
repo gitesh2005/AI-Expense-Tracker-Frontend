@@ -46,7 +46,11 @@ backend validation. Other files are rejected before an API request is made.
 ```bash
 npm run lint
 npm run build
+npx playwright install chromium --only-shell
+npm test
 ```
+
+The browser tests start a local Vite server and mock the API.
 
 The frontend API client uses the JWT saved by the authentication flow and logs
 the user out when the API returns `401 Unauthorized`.

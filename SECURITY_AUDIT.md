@@ -80,3 +80,15 @@ Phase 2 covers safe rendering verification first. Phases 3, 4 and 7 address toke
 | `npm.cmd audit --json`, `npm.cmd audit --omit=dev --json` | Registry returned nine full-tree findings and one runtime-only finding. No dependency changes during Phase 1. |
 | Git history and built asset signature check | Zero matches across five reachable commits and five built files. Broader scanning remains in Phase 11. |
 | HTTPS HEAD on Netlify frontend | HTTP 200. Hosting headers recorded in F-08. No production authentication, data access, or mutations were performed. |
+
+## Phase 2 verification
+
+Baseline line references above refer to `c898e2f`. The table below records what changed in Phase 2.
+
+| Finding | Result | Evidence and remaining work |
+| --- | --- | --- |
+| F-04 | PARTIALLY FIXED | `src/App.jsx` displays frontend-owned login, registration, dashboard and network notices. Mocked 401 and 500 responses containing markup remain absent from the interface. API origin enforcement, path validation, timeouts and Retry-After handling remain open. |
+| F-05 | PARTIALLY FIXED | Displayed expense, insight, account and archive text is restricted to strings. A fixed set controls category styling, and a Map keeps category totals independent of object property names. Downloads require a non-empty XLSX Blob and use a locally generated object URL revoked after use. The Chromium suite verified these rendering and export paths. Full API record shape and money validation remain open. |
+| R-01 | No executable sink confirmed in inspected paths | Reviewed source for HTML insertion, dynamic evaluation, executable URL handling, Markdown/HTML rendering, attribute interpolation and URL reflection. Recharts 3.10.1 legend and tooltip render names through React elements. Browser tests covered literal description, category legend, account, archive, AI and receipt text, and verified absence of reflected query or fragment markup and backend error details. Tooltip rendering was covered by source review. |
+
+Phase 2 added one development dependency, Playwright Test. A fresh lockfile install, frontend lint, production build and 11 mocked Chromium tests passed. npm audit reported the same nine advisory-affected entries as the Phase 1 baseline. The local backend controller specifies the XLSX media type checked by the frontend. The browser verified a mocked download. Live export, backend behavior and other browsers remain outside the evidence. See [the security test report](SECURITY_TEST_REPORT.md) for commands and scope.
