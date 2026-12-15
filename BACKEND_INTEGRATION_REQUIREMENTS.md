@@ -1,0 +1,22 @@
+# Frontend and backend integration requirements
+
+## Authentication contract
+
+The reviewed Spring Boot source accepts `POST /api/auth/login` and `POST /api/auth/register` with JSON `email` and `password`. Both respond with a JWT `token` and a `user` object containing `id` and `email`. Registration returns HTTP 201. The reviewed JWT service issues signed tokens containing `sub`, `email`, `iat` and `exp`. The configured lifetime comes from Spring Boot. Its source default is 3600 seconds.
+
+The frontend sends no bearer token on login or registration. Protected calls send `Authorization: Bearer <token>` only to the approved Render origin under `/api/`, or through the same-origin Vite `/api` proxy in development. The frontend rejects redirects and omits cookies on these requests. Production `VITE_API_BASE_URL` may use the approved canonical HTTPS URL with or without a trailing slash. An origin change requires updating the frontend allowlist and the deployment configuration together.
+
+The reviewed controllers expose no refresh, revoke, or logout endpoint. The frontend clears local state on expiry or on a 401 from the active session and prompts for sign-in without replaying the request. The backend must validate signatures and expiry, enforce ownership on each operation, and decide whether to support server-side revocation. If refresh tokens are introduced, implement rotation and reuse detection in the backend and document concurrency, invalidation and retry semantics before adding frontend refresh.
+
+## CORS, API errors and uploads
+
+- The frontend's cross-origin bearer requests require the deployed Netlify origin on the backend CORS allowlist, with `Authorization` and `Content-Type` allowed and support for the applicable HTTP methods and preflight. Live preflights verified these headers for login, registration and protected expense retrieval from the production Netlify origin. Successful end-to-end testing with an authorized account and the release candidate is still required before the final production merge.
+- A 401 from a protected endpoint ends the active frontend session. A 401 on login remains an ordinary sign-in failure. Frontend notices use local text. Structured error and rate-limit handling will be addressed in Phase 5. If the backend supplies `Retry-After`, expose it to the browser with `Access-Control-Expose-Headers` for cross-origin calls.
+- The reviewed receipt endpoint accepts a multipart image part named `image`, up to 5 MiB, for PNG, JPEG and WebP. It currently creates the expense as part of extraction. An editable pre-save preview needs a backend extraction-only operation. The backend must independently enforce authorization, upload size, file bytes and signature, format, and dimensions.
+- The existing expense, archive, insight and export routes are recorded in [SECURITY_AUDIT.md](SECURITY_AUDIT.md). Browser session cleanup cannot revoke a bearer token or dictate server cache retention. Sensitive responses require appropriate backend cache directives.
+
+## Future HttpOnly-cookie option
+
+This option requires an approved backend change. The server would issue and invalidate a Secure, HttpOnly cookie with narrow scope and a SameSite policy appropriate to the frontend and API domains. With cross-site Netlify and Render domains, a directly shared browser flow may require `SameSite=None; Secure` and is subject to browser third-party cookie restrictions. A deliberately designed same-site deployment could support stronger SameSite settings.
+
+Use CSRF controls for authenticated state-changing requests, such as trusted Origin checks and a CSRF token. Configure credentialed CORS for explicit frontend origins and have the frontend opt in to sending credentials. Define session revocation or refresh rotation before enabling concurrent browser sessions. [MDN CORS and credentials](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS#requests_with_credentials)

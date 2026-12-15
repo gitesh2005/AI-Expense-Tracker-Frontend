@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { Buffer } from 'node:buffer';
+import { mockToken } from './session-fixtures.js';
 
 const marker = '<strong data-rendering-probe>sample</strong>';
 const description = `Coffee & cake "for two" < 300 ${marker}`;
@@ -9,7 +10,7 @@ const expense = { id: 'expense-one', description, category: 'Food', amount: 90.2
 async function mockApi(page, baseURL, overrides = {}) {
   const appOrigin = new URL(baseURL).origin;
   const responses = {
-    'POST /api/auth/login': { json: { token: 'mock-session-token', user: { email: 'test@example.com' } } },
+    'POST /api/auth/login': { json: { token: mockToken(), user: { email: 'test@example.com' } } },
     'GET /api/expenses': { json: [expense] },
     'GET /api/expenses/archives': { json: [] },
     ...overrides,
@@ -39,7 +40,7 @@ async function submitLogin(page) {
 
 test('renders expense descriptions, account details, and archives as literal text', async ({ page, baseURL }) => {
   await mockApi(page, baseURL, {
-    'POST /api/auth/login': { json: { token: 'mock-session-token', user: { email: marker } } },
+    'POST /api/auth/login': { json: { token: mockToken(), user: { email: marker } } },
     'GET /api/expenses/archives': { json: [{ id: 'archive-one', monthLabel: marker, totalAmount: 90.25 }] },
   });
   await submitLogin(page);

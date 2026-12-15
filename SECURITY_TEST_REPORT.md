@@ -30,3 +30,18 @@ The first run finished with 8 passed and 1 failed. The dashboard error assertion
 ### Verification limits
 
 The export check uses mock bytes with the expected media type and does not open a real workbook. The receipt test uses mocked extraction and persistence. The browser suite ran in desktop Chromium. Cross-browser, mobile, session isolation, production CORS, backend authorization and live feature verification are pending. The sink review and browser cases verify the covered paths and do not establish absence of all XSS vulnerabilities.
+
+## Phase 3 — JWT and browser token security
+
+| Command or check | Result |
+| --- | --- |
+| `npm.cmd test` | 26 executed, 26 passed, 0 failed, 0 skipped. The 11 Phase 2 regressions and 15 session cases ran against the local Vite app with mocked API responses. |
+| `npm.cmd run lint` | Passed, exit 0. |
+| `npm.cmd run build` | Passed, exit 0. Vite compiled 647 modules. The 623.13 kB JavaScript chunk triggered the existing size warning. The bundle contains the approved Render API URL. |
+| Render DNS and TLS | DNS resolved and TLS 1.3 connected with certificate validation. |
+| Initial credential-free Render HTTP probes | Public health GET and CORS OPTIONS for login and bearer API requests timed out without an HTTP response. The immediate retry with the Node HTTPS client also timed out. |
+| Follow-up Render health and protected endpoint | Public health returned HTTP 200. A credential-free GET of `/api/expenses` returned HTTP 401 and `Access-Control-Allow-Origin: https://ai-expense-tracker-frontend.netlify.app`. |
+| Follow-up Render preflight | Login and registration OPTIONS returned HTTP 200 and allowed `content-type`. Expense OPTIONS returned HTTP 200 and allowed `authorization`. All three allowed the production Netlify origin and reported `GET,POST,PUT,DELETE,OPTIONS`. These checks used no live credentials and made no changes to production. |
+| `git diff --check` | Passed. |
+
+The session cases covered login, registration, bearer request headers, reload, independent tabs, legacy storage cleanup, expired and malformed tokens, storage fallback, authenticated 401 without retries, logout state cleanup, pending request cancellation and blocked external destinations and redirects. Browser tests used synthetic JWT-shaped fixtures to exercise local parsing and request behavior. Live authenticated login, registration and protected browser flows remain unverified. Successful live frontend–backend integration testing is mandatory before the final production merge. Browser back/forward cache and cross-browser verification remain open.

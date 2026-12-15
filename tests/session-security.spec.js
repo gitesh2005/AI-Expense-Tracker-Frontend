@@ -1,0 +1,267 @@
+import { expect, test } from '@playwright/test';
+import { mockToken } from './session-fixtures.js';
+
+const SESSION_KEY = 'expense-tracker-auth';
+const email = 'test@example.com';
+
+async function mockSessionApi(page, baseURL, overrides = {}) {
+  const origin = new URL(baseURL).origin;
+  const calls = [];
+  const token = mockToken();
+  const routes = {
+    'POST /api/auth/login': { json: { token, user: { id: 'account-one', email } } },
+    'POST /api/auth/register': { status: 201, json: { token, user: { id: 'account-one', email } } },
+    'GET /api/expenses': { json: [] },
+    'GET /api/expenses/archives': { json: [] },
+    ...overrides,
+  };
+  await page.route('**/*', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) {
+      calls.push({ path: url.pathname, origin: url.origin, authorization: request.headers().authorization });
+      return route.abort();
+    }
+    if (!url.pathname.startsWith('/api/')) {
+      return route.continue();
+    }
+    calls.push({ path: url.pathname, origin: url.origin, authorization: request.headers().authorization });
+    const response = routes[`${request.method()} ${url.pathname}`];
+    if (typeof response === 'function') {
+      return response(route);
+    }
+    return response ? route.fulfill(response) : route.abort();
+  });
+  return { token, calls };
+}
+
+async function signIn(page, { register = false } = {}) {
+  if (register) {
+    await page.getByRole('button', { name: 'Create one' }).click();
+  }
+  await page.getByLabel('Email address').fill(email);
+  await page.getByLabel('Password', { exact: true }).fill('mock-password');
+  await page.getByRole('button', { name: register ? 'Create account' : 'Sign in', exact: true }).click();
+}
+
+async function readTokenStorage(page) {
+  return page.evaluate((key) => ({
+    persistent: localStorage.getItem(key),
+    tab: sessionStorage.getItem(key),
+  }), SESSION_KEY);
+}
+
+async function openDashboard(page) {
+  await page.goto('/');
+  await signIn(page);
+  await expect(page.getByText('Data is up to date', { exact: false })).toBeVisible();
+}
+
+test('signs in and reloads with only the access token kept in tab storage', async ({ page, baseURL }) => {
+  const { token, calls } = await mockSessionApi(page, baseURL);
+  const browserLogs = [];
+  page.on('console', (message) => browserLogs.push(message.text()));
+  await openDashboard(page);
+
+  expect(await readTokenStorage(page)).toEqual({ persistent: null, tab: token });
+  expect(calls.find(({ path }) => path === '/api/auth/login').authorization).toBeUndefined();
+  expect(calls.find(({ path }) => path === '/api/expenses').authorization).toBe(`Bearer ${token}`);
+  expect(browserLogs.some((message) => message.includes(token))).toBe(false);
+  expect(page.url()).not.toContain(token);
+
+  await page.reload();
+  await expect(page.getByText('Data is up to date', { exact: false })).toBeVisible();
+  await expect(page.getByText(email, { exact: true })).toBeVisible();
+  expect(calls.filter(({ path }) => path === '/api/expenses')).toHaveLength(2);
+});
+
+test('registers through the existing endpoint and authenticates dashboard requests', async ({ page, baseURL }) => {
+  const { token, calls } = await mockSessionApi(page, baseURL);
+  await page.goto('/');
+  await signIn(page, { register: true });
+
+  await expect(page.getByText('Data is up to date', { exact: false })).toBeVisible();
+  expect(calls.find(({ path }) => path === '/api/auth/register').authorization).toBeUndefined();
+  expect(calls.find(({ path }) => path === '/api/expenses/archives').authorization).toBe(`Bearer ${token}`);
+});
+
+test('removes legacy persistent auth without restoring it', async ({ page, baseURL }) => {
+  const { calls, token } = await mockSessionApi(page, baseURL);
+  await page.addInitScript(({ key, oldToken }) => {
+    localStorage.setItem(key, JSON.stringify({ token: oldToken, user: { email: 'legacy@example.com' } }));
+  }, { key: SESSION_KEY, oldToken: token });
+  await page.goto('/');
+
+  await expect(page.getByRole('heading', { name: 'Sign in to your dashboard' })).toBeVisible();
+  expect(await readTokenStorage(page)).toEqual({ persistent: null, tab: null });
+  expect(calls).toEqual([]);
+});
+
+for (const [label, token] of [
+  ['expired', mockToken({ exp: 1 })],
+  ['malformed', 'mock-not-a-jwt'],
+  ['invalid JSON', 'bnVsbA.bnVsbA.c2ln'],
+  ['missing expiry', mockToken({ exp: null })],
+]) {
+  test(`clears a stored ${label} JWT before making protected requests`, async ({ page, baseURL }) => {
+    const { calls } = await mockSessionApi(page, baseURL);
+    await page.addInitScript(({ key, storedToken }) => sessionStorage.setItem(key, storedToken), {
+      key: SESSION_KEY, storedToken: token,
+    });
+    await page.goto('/');
+
+    await expect(page.getByRole('heading', { name: 'Sign in to your dashboard' })).toBeVisible();
+    if (label === 'expired') {
+      await expect(page.getByText('Your session expired. Please sign in again.')).toBeVisible();
+    }
+    expect(await readTokenStorage(page)).toEqual({ persistent: null, tab: null });
+    expect(calls).toEqual([]);
+  });
+}
+
+test('rejects a malformed token received at sign-in', async ({ page, baseURL }) => {
+  const { calls } = await mockSessionApi(page, baseURL, {
+    'POST /api/auth/login': { json: { token: 'malformed-mock-token', user: { email } } },
+  });
+  await page.goto('/');
+  await signIn(page);
+
+  await expect(page.getByRole('alert')).toHaveText('The server did not return a valid session. Please try again.');
+  expect(await readTokenStorage(page)).toEqual({ persistent: null, tab: null });
+  expect(calls.map(({ path }) => path)).toEqual(['/api/auth/login']);
+});
+
+test('expires the open dashboard without making a new request', async ({ page, baseURL }) => {
+  const now = new Date();
+  const token = mockToken({ exp: Math.floor(now.getTime() / 1000) + 30 });
+  await page.clock.install({ time: now });
+  const { calls } = await mockSessionApi(page, baseURL, {
+    'POST /api/auth/login': { json: { token, user: { email } } },
+  });
+  await openDashboard(page);
+  const before = calls.length;
+
+  await page.clock.fastForward(31_000);
+  await expect(page.getByText('Your session expired. Please sign in again.')).toBeVisible();
+  expect(await readTokenStorage(page)).toEqual({ persistent: null, tab: null });
+  expect(calls).toHaveLength(before);
+});
+
+test('clears the session on an authenticated 401 without retrying', async ({ page, baseURL }) => {
+  const { calls } = await mockSessionApi(page, baseURL, {
+    'GET /api/expenses': { status: 401, json: { message: 'mock backend detail' } },
+  });
+  await page.goto('/');
+  await signIn(page);
+
+  await expect(page.getByText('Your session expired. Please sign in again.')).toBeVisible();
+  expect(await readTokenStorage(page)).toEqual({ persistent: null, tab: null });
+  expect(calls.filter(({ path }) => path === '/api/expenses')).toHaveLength(1);
+});
+
+test('signs out and discards account data and unsaved drafts', async ({ page, baseURL }) => {
+  let signedIn = 0;
+  const firstRecord = { id: 'first', description: 'First user expense', category: 'Food', amount: 10 };
+  await mockSessionApi(page, baseURL, {
+    'POST /api/auth/login': (route) => {
+      signedIn += 1;
+      const accountEmail = signedIn === 1 ? email : 'second@example.com';
+      return route.fulfill({ json: { token: mockToken({ email: accountEmail }), user: { email: accountEmail } } });
+    },
+    'GET /api/expenses': (route) => route.fulfill({ json: signedIn === 1 ? [firstRecord] : [] }),
+  });
+  await openDashboard(page);
+  await expect(page.getByText(firstRecord.description)).toBeVisible();
+  await page.getByPlaceholder('What did you spend on?').fill('Personal draft');
+  await page.getByRole('spinbutton').fill('31');
+  await page.getByRole('button', { name: 'Sign out' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Sign in to your dashboard' })).toBeVisible();
+  expect(await readTokenStorage(page)).toEqual({ persistent: null, tab: null });
+  await signIn(page);
+  await expect(page.getByText('second@example.com')).toBeVisible();
+  await expect(page.getByRole('spinbutton')).toHaveValue('');
+  await expect(page.getByPlaceholder('What did you spend on?')).toHaveValue('');
+  await expect(page.getByText(firstRecord.description)).toHaveCount(0);
+});
+
+test('keeps independently opened tabs separate', async ({ page, context, baseURL }) => {
+  const first = await mockSessionApi(page, baseURL);
+  const secondPage = await context.newPage();
+  const second = await mockSessionApi(secondPage, baseURL);
+  await openDashboard(page);
+  await secondPage.goto('/');
+
+  await expect(secondPage.getByRole('heading', { name: 'Sign in to your dashboard' })).toBeVisible();
+  expect(second.calls).toEqual([]);
+  expect((await readTokenStorage(page)).tab).toBe(first.token);
+  expect((await readTokenStorage(secondPage)).tab).toBeNull();
+});
+
+test('cancels a pending account request at logout and keeps the next session active', async ({ page, baseURL }) => {
+  let currentEmail = email;
+  let releaseResponse;
+  const pendingResponse = new Promise((resolve) => { releaseResponse = resolve; });
+  const expense = { id: 'current', description: 'Mock expense', category: 'Food', amount: 5 };
+  await mockSessionApi(page, baseURL, {
+    'POST /api/auth/login': (route) => route.fulfill({
+      json: { token: mockToken({ email: currentEmail }), user: { email: currentEmail } },
+    }),
+    'GET /api/expenses': { json: [expense] },
+    'GET /api/expenses/insights': async (route) => {
+      await pendingResponse;
+      // This old-session response arrives after the browser has aborted its request.
+      await route.fulfill({ status: 401, json: { message: 'mock old-session detail' } }).catch(() => {});
+    },
+  });
+  await openDashboard(page);
+  const insightStarted = page.waitForRequest('**/api/expenses/insights');
+  await page.getByRole('button', { name: 'Get an insight' }).click();
+  await insightStarted;
+
+  const aborted = page.waitForEvent('requestfailed', (request) => new URL(request.url()).pathname === '/api/expenses/insights');
+  try {
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    expect((await aborted).failure()?.errorText).toBe('net::ERR_ABORTED');
+    currentEmail = 'next@example.com';
+    await signIn(page);
+    await expect(page.getByText(currentEmail)).toBeVisible();
+  } finally {
+    releaseResponse();
+  }
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expect(page.getByText('mock old-session detail')).toHaveCount(0);
+});
+
+test('supports in-memory sign-in when tab storage is blocked', async ({ page, baseURL }) => {
+  await mockSessionApi(page, baseURL);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'sessionStorage', {
+      get() { throw new DOMException('Unavailable in this mock', 'SecurityError'); },
+    });
+  });
+  await openDashboard(page);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Sign in to your dashboard' })).toBeVisible();
+});
+
+test('blocks unrelated destinations and redirects before sending credentials', async ({ page, baseURL }) => {
+  const external = 'https://unrelated.invalid';
+  const expense = { id: 'one', description: 'Mock purchase', category: 'Food', amount: 10 };
+  const { calls } = await mockSessionApi(page, baseURL, {
+    'GET /api/expenses': { json: [expense] },
+    'GET /api/expenses/insights': { status: 307, headers: { location: `${external}/mock-redirect` } },
+  });
+  await openDashboard(page);
+
+  const blocked = await page.evaluate(async (url) => {
+    const clientModule = '/src/api/axiosConfig.js';
+    const { default: api } = await import(clientModule);
+    const requests = await Promise.allSettled([api.get(url), api.get('/expenses', { baseURL: url })]);
+    return requests.every((request) => request.status === 'rejected');
+  }, external);
+  expect(blocked).toBe(true);
+  await page.getByRole('button', { name: 'Get an insight' }).click();
+  await expect(page.getByRole('alert')).toContainText('Unable to reach the API.');
+  expect(calls.filter(({ origin }) => origin === external)).toEqual([]);
+});

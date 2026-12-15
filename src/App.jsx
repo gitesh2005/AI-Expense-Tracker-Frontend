@@ -9,7 +9,7 @@ import {
 } from 'recharts';
 
 import api from './api/axiosConfig';
-import { clearStoredAuth, getStoredAuth, saveStoredAuth } from './api/authStorage';
+import { endSession, getSession, initialSessionExpired, SESSION_ENDED_EVENT, startSession } from './api/authStorage';
 import './App.css';
 
 const COLORS = ['#79e2b0', '#7aa7ff', '#f6b86b', '#ef87a7', '#b393ff', '#70d7e5', '#c49b84'];
@@ -17,6 +17,8 @@ const CATEGORIES = ['Food', 'Travel', 'Shopping', 'Bills', 'Entertainment', 'Hea
 const SUPPORTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
 const SPREADSHEET_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const SESSION_EXPIRED_NOTICE = 'Your session expired. Please sign in again.';
+const MAX_TIMER_DELAY = 2_147_483_647;
 
 const currency = new Intl.NumberFormat('en-IN', {
   style: 'currency',
@@ -92,11 +94,15 @@ function AuthScreen({ onAuthenticated, notice }) {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const submitPending = useRef(false);
 
   const isRegistering = mode === 'register';
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (submitPending.current) {
+      return;
+    }
     const normalizedEmail = email.trim();
 
     if (!normalizedEmail || !password) {
@@ -109,6 +115,7 @@ function AuthScreen({ onAuthenticated, notice }) {
       return;
     }
 
+    submitPending.current = true;
     setSubmitting(true);
     setError('');
 
@@ -117,17 +124,17 @@ function AuthScreen({ onAuthenticated, notice }) {
         email: normalizedEmail,
         password,
       });
-      const auth = response.data;
-
-      if (!auth?.token) {
-        throw new Error('The server did not return a session token.');
+      const session = startSession(response.data);
+      if (!session) {
+        setError('The server did not return a valid session. Please try again.');
+        return;
       }
 
-      saveStoredAuth(auth);
-      onAuthenticated(auth);
+      onAuthenticated(session);
     } catch (requestError) {
       setError(getAuthErrorMessage(requestError, isRegistering));
     } finally {
+      submitPending.current = false;
       setSubmitting(false);
     }
   };
@@ -199,7 +206,7 @@ function AuthScreen({ onAuthenticated, notice }) {
 
         <p className="auth-switch">
           {isRegistering ? 'Already have an account?' : 'New to Expense Tracker?'}{' '}
-          <button type="button" onClick={() => changeMode(isRegistering ? 'login' : 'register')}>
+          <button type="button" disabled={submitting} onClick={() => changeMode(isRegistering ? 'login' : 'register')}>
             {isRegistering ? 'Sign in' : 'Create one'}
           </button>
         </p>
@@ -209,13 +216,58 @@ function AuthScreen({ onAuthenticated, notice }) {
 }
 
 function App() {
-  const [auth, setAuth] = useState(() => getStoredAuth());
+  const [session, setSession] = useState(getSession);
+  const [notice, setNotice] = useState(initialSessionExpired ? SESSION_EXPIRED_NOTICE : '');
+
+  useEffect(() => {
+    const handleSessionEnded = (event) => {
+      setSession(null);
+      setNotice(event.detail === 'expired' ? SESSION_EXPIRED_NOTICE : '');
+    };
+    window.addEventListener(SESSION_ENDED_EVENT, handleSessionEnded);
+    return () => window.removeEventListener(SESSION_ENDED_EVENT, handleSessionEnded);
+  }, []);
+
+  useEffect(() => {
+    if (!session) {
+      return undefined;
+    }
+
+    let timer;
+    const checkExpiry = () => {
+      window.clearTimeout(timer);
+      const remaining = session.expiresAt - Date.now();
+      if (remaining <= 0) {
+        endSession(session, 'expired');
+      } else {
+        timer = window.setTimeout(checkExpiry, Math.min(remaining, MAX_TIMER_DELAY));
+      }
+    };
+    checkExpiry();
+    window.addEventListener('focus', checkExpiry);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', checkExpiry);
+    };
+  }, [session]);
+
+  const handleAuthenticated = (nextSession) => {
+    setNotice('');
+    setSession(nextSession);
+  };
+
+  return session
+    ? <Dashboard session={session} />
+    : <AuthScreen onAuthenticated={handleAuthenticated} notice={notice} />;
+}
+
+function Dashboard({ session }) {
   const [expenses, setExpenses] = useState([]);
   const [archives, setArchives] = useState([]);
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [loadingData, setLoadingData] = useState(() => Boolean(getStoredAuth()?.token));
+  const [loadingData, setLoadingData] = useState(true);
   const [error, setError] = useState(null);
   const [isListening, setIsListening] = useState(false);
   const [suggestion, setSuggestion] = useState('');
@@ -224,36 +276,19 @@ function App() {
   const [uploadingScreenshot, setUploadingScreenshot] = useState(false);
   const [editingCategoryId, setEditingCategoryId] = useState(null);
   const recognitionRef = useRef(null);
+  const { signal } = session.controller;
 
   const fetchExpenses = useCallback(async () => {
-    const response = await api.get('/expenses');
+    const response = await api.get('/expenses', { signal });
     setExpenses(Array.isArray(response.data) ? response.data : []);
-  }, []);
+  }, [signal]);
 
   const fetchArchives = useCallback(async () => {
-    const response = await api.get('/expenses/archives');
+    const response = await api.get('/expenses/archives', { signal });
     setArchives(Array.isArray(response.data) ? response.data : []);
-  }, []);
+  }, [signal]);
 
   useEffect(() => {
-    const handleAuthLogout = () => {
-      setAuth(null);
-      setExpenses([]);
-      setArchives([]);
-      setSuggestion('');
-      setLoadingData(false);
-      setError('Your session expired. Please sign in again.');
-    };
-
-    window.addEventListener('auth:logout', handleAuthLogout);
-    return () => window.removeEventListener('auth:logout', handleAuthLogout);
-  }, []);
-
-  useEffect(() => {
-    if (!auth?.token) {
-      return undefined;
-    }
-
     let active = true;
     const loadData = () => {
       Promise.all([fetchExpenses(), fetchArchives()])
@@ -274,7 +309,7 @@ function App() {
       active = false;
       window.clearTimeout(loadTimer);
     };
-  }, [auth, fetchArchives, fetchExpenses]);
+  }, [fetchArchives, fetchExpenses]);
 
   useEffect(() => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -292,6 +327,9 @@ function App() {
     recognitionRef.current = recognition;
 
     return () => {
+      recognition.onresult = null;
+      recognition.onend = null;
+      recognition.onerror = null;
       recognition.abort();
       recognitionRef.current = null;
     };
@@ -348,21 +386,6 @@ function App() {
     };
   }, [expenses]);
 
-  const handleAuthenticated = (nextAuth) => {
-    setLoadingData(true);
-    setAuth(nextAuth);
-    setError(null);
-  };
-
-  const handleLogout = () => {
-    clearStoredAuth();
-    setAuth(null);
-    setExpenses([]);
-    setArchives([]);
-    setSuggestion('');
-    setLoadingData(false);
-  };
-
   const handleMicClick = () => {
     if (!recognitionRef.current) {
       window.alert('Voice input is not supported in this browser. Try Chrome.');
@@ -388,7 +411,7 @@ function App() {
     setSubmitting(true);
     setError(null);
     try {
-      await api.post('/expenses', { description: description.trim(), amount: numericAmount });
+      await api.post('/expenses', { description: description.trim(), amount: numericAmount }, { signal });
       setDescription('');
       setAmount('');
       await fetchExpenses();
@@ -403,7 +426,7 @@ function App() {
 
   const handleDelete = async (id) => {
     try {
-      await api.delete(`/expenses/${id}`);
+      await api.delete(`/expenses/${id}`, { signal });
       await fetchExpenses();
     } catch (requestError) {
       if (requestError.response?.status !== 401) {
@@ -418,7 +441,7 @@ function App() {
     }
 
     try {
-      await api.delete(`/expenses/archives/${id}`);
+      await api.delete(`/expenses/archives/${id}`, { signal });
       await fetchArchives();
     } catch (requestError) {
       if (requestError.response?.status !== 401) {
@@ -446,7 +469,7 @@ function App() {
 
     try {
       // Axios/browser adds the multipart boundary automatically for FormData.
-      await api.post('/expenses/from-screenshot', formData);
+      await api.post('/expenses/from-screenshot', formData, { signal });
       await fetchExpenses();
     } catch (requestError) {
       if (requestError.response?.status !== 401) {
@@ -460,7 +483,7 @@ function App() {
 
   const handleCategoryChange = async (id, newCategory) => {
     try {
-      await api.put(`/expenses/${id}/category`, { category: newCategory });
+      await api.put(`/expenses/${id}/category`, { category: newCategory }, { signal });
       setEditingCategoryId(null);
       await fetchExpenses();
     } catch (requestError) {
@@ -476,7 +499,7 @@ function App() {
     }
 
     try {
-      await api.delete('/expenses');
+      await api.delete('/expenses', { signal });
       await Promise.all([fetchExpenses(), fetchArchives()]);
       setSuggestion('');
     } catch (requestError) {
@@ -489,7 +512,10 @@ function App() {
   const handleExport = async () => {
     setExporting(true);
     try {
-      const response = await api.get('/expenses/export', { responseType: 'blob' });
+      const response = await api.get('/expenses/export', { responseType: 'blob', signal });
+      if (signal.aborted) {
+        return;
+      }
       const spreadsheet = response.data;
       if (!(spreadsheet instanceof Blob) || spreadsheet.type !== SPREADSHEET_TYPE || !spreadsheet.size) {
         setError('The API did not return a spreadsheet. Please try again.');
@@ -519,7 +545,7 @@ function App() {
   const handleGetSuggestion = async () => {
     setLoadingSuggestion(true);
     try {
-      const response = await api.get('/expenses/insights');
+      const response = await api.get('/expenses/insights', { signal });
       const nextSuggestion = displayText(response.data?.suggestion);
       if (!nextSuggestion) {
         setError('No insight was returned. Please try again.');
@@ -535,13 +561,9 @@ function App() {
     }
   };
 
-  if (!auth?.token) {
-    return <AuthScreen onAuthenticated={handleAuthenticated} notice={error} />;
-  }
-
   const recentExpenses = [...expenses].reverse();
   const maxMonthlyValue = Math.max(...metrics.monthlyData.map((item) => item.value), 1);
-  const userEmail = displayText(auth.user?.email, 'Your account');
+  const userEmail = displayText(session.email, 'Your account');
 
   return (
     <div className="app-shell">
@@ -555,7 +577,7 @@ function App() {
         </div>
         <div className="topbar-actions">
           <span className="account-email" title={userEmail}>{userEmail}</span>
-          <button className="ghost-button" type="button" onClick={handleLogout}>Sign out</button>
+          <button className="ghost-button" type="button" onClick={() => endSession(session)}>Sign out</button>
         </div>
       </header>
 

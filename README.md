@@ -52,5 +52,7 @@ npm test
 
 The browser tests start a local Vite server and mock the API.
 
-The frontend API client uses the JWT saved by the authentication flow and logs
-the user out when the API returns `401 Unauthorized`.
+The frontend keeps the bearer token in tab-scoped session storage so signing in
+survives a reload. Existing sessions saved in persistent storage require a
+fresh sign-in after upgrade. The frontend clears the tab session on expiry,
+sign-out, or a `401 Unauthorized` from an authenticated request.

@@ -1,8 +1,11 @@
 # Frontend security hardening progress
 
-Frontend repository `gitesh2005/AI-Expense-Tracker-Frontend`, baseline `c898e2f`. Branch `security/frontend-hardening`. Phases 1 and 2 are complete, and the user approved committing and pushing them as separate commits. Phase 3 awaits explicit approval.
+Frontend repository `gitesh2005/AI-Expense-Tracker-Frontend`, baseline `c898e2f`. Phases 1 and 2 are complete, and both approved commits are verified on `origin/security/frontend-hardening`. Phase 3 implementation, browser regression tests and credential-free production checks are complete. The Phase 3 commit and security-branch push are approved. Phase 4 requires explicit approval.
 
-Phase 1 is recorded in `680857ef2bc76c13aec6c8c13edf675f98ac133b` (`docs(security): record frontend audit and baseline [skip netlify]`). Phase 2 is recorded by the commit `fix(security): harden untrusted text rendering and exports [skip netlify]`.
+- Phase 1. `docs(security): record frontend audit and baseline [skip netlify]`. [680857ef2bc76c13aec6c8c13edf675f98ac133b](https://github.com/gitesh2005/AI-Expense-Tracker-Frontend/commit/680857ef2bc76c13aec6c8c13edf675f98ac133b)
+- Phase 2. `fix(security): harden untrusted text rendering and exports [skip netlify]`. [3d58c4fd7f5ada88173781f50680e8aba1b41b27](https://github.com/gitesh2005/AI-Expense-Tracker-Frontend/commit/3d58c4fd7f5ada88173781f50680e8aba1b41b27)
+
+The user pushed both commits manually. GitHub reports Phase 1 as the parent of Phase 2, and the security branch points to Phase 2. Remote `main` still points to `c898e2fe58ec21b39b1e3f8ed20a494f877fa651`. GitHub returned no deployment records, check runs or commit statuses for either commit. The public production site's ETag matches the pre-push value. These checks found no public evidence of a production deployment. Netlify's private deploy history was unavailable. [Netlify skip marker documentation](https://docs.netlify.com/deploy/manage-deploys/manage-deploys-overview/#skip-a-deploy)
 
 ## Repository and approval workflow
 
@@ -12,12 +15,25 @@ Phase 1 is recorded in `680857ef2bc76c13aec6c8c13edf675f98ac133b` (`docs(securit
 - Public GitHub data exposes no deployment for this branch. Netlify project settings are unverified. Use `[skip netlify]` in each approved push commit to suppress Netlify deployment. Verify the remote ref and commit after a successful push, and report observable deployment status.
 - A push approval is separate from phase progression. Explicit `PUSH AND PROCEED` authorizes the push and the next phase after successful verification. `PUSH` alone leaves the next phase awaiting approval.
 
+## Mandatory production merge requirement
+
+Successful live frontend–backend integration testing is required before the final production merge. Verify the release candidate against the live API using an explicitly authorized test account and operation scope. Capture evidence for login, protected requests with a backend-issued JWT, CORS from the intended frontend origin, and applicable workflow regressions. Any test that creates an account or changes production data requires separate approval. Phase 3 verified public reachability and credential-free CORS only. The full integration requirement is pending. Final merge and deployment still require explicit approval.
+
+## Partially resolved findings
+
+| Finding | Verified improvement | Remaining work |
+| --- | --- | --- |
+| F-01 | Independently opened tabs no longer read the same persistent authentication state. | Test access after tab duplication or opening with an opener and verify browser-history behavior in Phase 4. |
+| F-02 | Ending a session clears account UI state and aborts its pending requests. | Verify protected UI restoration and back/forward cache behavior in Phase 4. |
+| F-04 | Raw error detail is withheld. The API client checks bearer destinations, rejects redirects and handles a session 401 without retrying. | Verify identifier/path validation, deadlines, status mapping, and Retry-After behavior in Phase 5. |
+| F-05 | Text fields, chart labels and spreadsheet export responses were hardened. | Complete endpoint response schemas and monetary field checks in Phases 5 and 6. |
+
 | Phase | Name | Status | Findings and changes | Tests and verification | Remaining issues | Approval |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Complete frontend repository audit | COMPLETED | F-01 through F-12, R-01 through R-04. Added this tracker and SECURITY_AUDIT.md. | Baseline install, lint and build passed. No baseline test script. Dependency audit, targeted secret scan and Netlify HEAD completed. | See later phases for remediation and verification status. | Phase work, commit and push approved. |
-| 2 | Cross-site scripting prevention | COMPLETED | F-04 and F-05 partially fixed. R-01 reviewed. Hardened text rendering, chart categories, error notices and export URLs. Added a browser suite and SECURITY_TEST_REPORT.md. | Clean install, lint and build passed. All 11 mocked Chromium tests passed again before commit. Dependency audit unchanged. | Complete API schema and error controls in Phase 5, AI response handling in Phase 8 and hosting defenses in Phase 10. Live export and other browsers unverified. | Phase work, commit and push approved. |
-| 3 | JWT and browser token security | AWAITING USER APPROVAL | Pending. | Pending. | Review bearer session persistence and expiry handling. | Pending. |
-| 4 | Protected routes and session handling | NOT STARTED | Pending. | Pending. | Session isolation, request cancellation and history. | Pending. |
+| 1 | Complete frontend repository audit | COMPLETED | F-01 through F-12, R-01 through R-04. Added this tracker and SECURITY_AUDIT.md. | Baseline install, lint and build passed. No baseline test script. Dependency audit, targeted secret scan and Netlify HEAD completed. Remote commit verified. | See later phases for remediation and verification status. | Phase work, commit and push approved. |
+| 2 | Cross-site scripting prevention | COMPLETED | F-04 and F-05 partially fixed. R-01 reviewed. Hardened text rendering, chart categories, error notices and export URLs. Added a browser suite and SECURITY_TEST_REPORT.md. | Clean install, lint and build passed. All 11 mocked Chromium tests passed again before commit. Dependency audit unchanged. Remote branch and commit verified. | Complete API schema and error controls in Phase 5, AI response handling in Phase 8 and hosting defenses in Phase 10. Live export and other browsers unverified. | Phase work, commit and push approved. |
+| 3 | JWT and browser token security | COMPLETED | F-03 fixed. F-01, F-02 and F-04 partially fixed. Reduced token persistence, checked expiry, constrained bearer headers, and canceled pending requests on session end. | All 26 Chromium cases passed against mocks. Lint and build passed. Live health returned 200, a credential-free protected request returned 401, and three CORS preflights returned 200 for the production Netlify origin. | Authenticated live integration is pending and required before the final production merge. Route restoration and back/forward cache checks are pending in Phase 4. | Phase work, commit and push approved. |
+| 4 | Protected routes and session handling | AWAITING USER APPROVAL | Pending. | Pending. | Verify session restoration and browser history. | Pending. |
 | 5 | Secure backend API integration | NOT STARTED | Pending. | Pending. | Origin, timeouts, request and response validation, and error handling. | Pending. |
 | 6 | Financial input validation | NOT STARTED | Pending. | Pending. | Precision, bounds, date handling and duplicate prevention. | Pending. |
 | 7 | Sensitive financial data protection | NOT STARTED | Pending. | Pending. | Data lifecycle, export, browser caching and account switching. | Pending. |
