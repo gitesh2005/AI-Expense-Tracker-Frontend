@@ -1,6 +1,6 @@
 # Frontend security hardening progress
 
-Frontend repository `gitesh2005/AI-Expense-Tracker-Frontend`, baseline `c898e2f`. Phases 1 through 7 are verified on `origin/security/frontend-hardening`. Phase 8 is complete locally and awaits a manual push and remote verification. Phase 9 requires explicit approval.
+Frontend repository `gitesh2005/AI-Expense-Tracker-Frontend`, baseline `c898e2f`. Phases 1 through 8 are verified on `origin/security/frontend-hardening`. The documentation-only shutdown checkpoint awaits a manual push. Phase 9 requires explicit approval.
 
 - Phase 1. `docs(security): record frontend audit and baseline [skip netlify]`. [680857ef2bc76c13aec6c8c13edf675f98ac133b](https://github.com/gitesh2005/AI-Expense-Tracker-Frontend/commit/680857ef2bc76c13aec6c8c13edf675f98ac133b)
 - Phase 2. `fix(security): harden untrusted text rendering and exports [skip netlify]`. [3d58c4fd7f5ada88173781f50680e8aba1b41b27](https://github.com/gitesh2005/AI-Expense-Tracker-Frontend/commit/3d58c4fd7f5ada88173781f50680e8aba1b41b27)
@@ -9,6 +9,7 @@ Frontend repository `gitesh2005/AI-Expense-Tracker-Frontend`, baseline `c898e2f`
 - Phase 5. `fix(security): harden frontend API integration [skip netlify]`. [25d3495a07fc95297912b0bb3874139104600d8e](https://github.com/gitesh2005/AI-Expense-Tracker-Frontend/commit/25d3495a07fc95297912b0bb3874139104600d8e)
 - Phase 6. `fix(security): validate expense amounts and totals [skip netlify]`. [62307af47fa7477e870c70f97fbdbb753b0a514b](https://github.com/gitesh2005/AI-Expense-Tracker-Frontend/commit/62307af47fa7477e870c70f97fbdbb753b0a514b)
 - Phase 7. `fix(security): protect private financial data in the browser [skip netlify]`. [95e777377d825c247ca37635be8af2b89e877d45](https://github.com/gitesh2005/AI-Expense-Tracker-Frontend/commit/95e777377d825c247ca37635be8af2b89e877d45)
+- Phase 8. `fix(security): validate and review AI expense flows [skip netlify]`. [4e705e4d00a14586f4fdf207d8d07f082905347f](https://github.com/gitesh2005/AI-Expense-Tracker-Frontend/commit/4e705e4d00a14586f4fdf207d8d07f082905347f)
 
 The user pushed the Phase 1 and 2 commits manually. GitHub confirmed Phase 1 as the parent of Phase 2 when Phase 2 was the security branch tip. Remote `main` still points to `c898e2fe58ec21b39b1e3f8ed20a494f877fa651`. GitHub returned no deployment records, check runs or commit statuses for either commit. The public production site's ETag matches the pre-push value. These checks found no public evidence of a production deployment. Netlify's private deploy history was unavailable. [Netlify skip marker documentation](https://docs.netlify.com/deploy/manage-deploys/manage-deploys-overview/#skip-a-deploy)
 
@@ -49,7 +50,7 @@ Successful live frontend–backend integration testing is required before the fi
 | 5 | Secure backend API integration | COMPLETED | F-04 and F-05 fixed. F-06 and R-04 partially resolved. Centralized endpoint handling, deadlines, normalized errors, cooldowns, validated reads and serialized writes. | 51 Chromium tests passed, including 35 existing regressions. Lint and production build passed. Live health and all 12 CORS preflights passed after initial timeout. Credential-free expense GET returned 401. Remote commit verified. | Authenticated live flows and live rate-limit header exposure remain unverified. | Phase work approved. Standing local commit authorization applies. |
 | 6 | Financial input validation | COMPLETED | F-06 financial validation and precision work complete. Added INR decimal and description checks, category validation, and paise-based sums. | 57 Playwright tests passed, including all 51 prior tests, financial boundary cases, and draft retention at mobile width. Lint and production build passed. Remote commit verified. | Live authenticated integration and single-expense deletion confirmation remain open. | Phase work approved. Standing local commit authorization applies. |
 | 7 | Sensitive financial data protection | COMPLETED | F-13 fixed. R-02 and R-03 partially resolved. Explicit browser cache bypass, no API referrer, query-string rejection, guarded export, and voice cleanup. | 62 Chromium tests passed, including 57 prior cases and a real browser HTTP-cache test with mock data. Lint and build passed. The public Netlify shell responded, and credential-free Render probes timed out. | Remote commit verified. Authenticated response caches and browser-provider retention remain outside available verification. | Phase work approved. Standing local commit authorization applies. |
-| 8 | AI feature security | COMPLETED | F-07 and R-03 partially fixed. F-14 fixed for recognizable diagnostics and stale insights. Confirm receipt transfer, show validated saved details, and preserve manual drafts. | 70 Chromium tests passed, including eight new cases. Lint and build passed. Three live CORS preflights returned 200. An insights GET without a token returned 401 with the expected origin. | Manual push and verification pending. Editable pre-save extraction, provider retention, and authenticated live integration remain open. | Approved. Standing local commit authorization applies. |
+| 8 | AI feature security | COMPLETED | F-07 and R-03 partially fixed. F-14 fixed for recognizable diagnostics and stale insights. Confirm receipt transfer, show validated saved details, and preserve manual drafts. | 70 Chromium tests passed, including eight new cases. Lint and build passed. Three live CORS preflights returned 200. An insights GET without a token returned 401 with the expected origin. | Remote implementation commit verified. Editable pre-save extraction, provider retention, and authenticated live integration remain open. | Approved. Standing local commit authorization applies. |
 | 9 | Screenshot and file-upload security | AWAITING USER APPROVAL | Pending. | Pending. | Validate supported uploads and confirm backend responsibilities. | Pending. |
 | 10 | Content Security Policy and browser headers | NOT STARTED | Pending. | Pending. | Netlify headers and browser compatibility checks. | Pending. |
 | 11 | Secrets and environment variables | NOT STARTED | Pending. | Pending. | Ignore rules, broader secret scan and artifact review. | Pending. |
@@ -58,3 +59,32 @@ Successful live frontend–backend integration testing is required before the fi
 | 14 | Automated frontend security testing | NOT STARTED | Pending. | Pending. | Mocked coverage for existing application features. | Pending. |
 | 15 | Frontend CI/CD security | NOT STARTED | Pending. | Pending. | Minimum-permission CI and dependency updates. | Pending. |
 | 16 | Production build verification | NOT STARTED | Pending. | Pending. | Build, integration, deployment and rollback evidence. | Pending. |
+
+## Shutdown checkpoint after Phase 8
+
+| Item | Verified state |
+| --- | --- |
+| Frontend checkout | `C:\Users\gites\AppData\Local\Temp\ai-expense-frontend-audit-be5ae9e5` |
+| Frontend remote and branch | `https://github.com/gitesh2005/AI-Expense-Tracker-Frontend.git`, `security/frontend-hardening` |
+| Latest implementation commit (local) | `4e705e4d00a14586f4fdf207d8d07f082905347f`, with the Netlify skip marker. The documentation-only checkpoint that contains this entry follows it. Use `git rev-parse HEAD` to obtain the checkpoint commit hash. |
+| Latest verified remote security tip | `4e705e4d00a14586f4fdf207d8d07f082905347f`. The branch ref and individual GitHub commit both matched. |
+| Latest verified remote main tip | `c898e2fe58ec21b39b1e3f8ed20a494f877fa651` |
+| Production deployment evidence | GitHub listed zero deployments for the Phase 8 commit. The public Netlify ETag matched the baseline. Private Netlify deploy history was unavailable. |
+| Verification | 70 Chromium tests passed, with zero failures or skips. Lint, production build, staged diff checks, and targeted scans of the staged implementation and production assets passed. See [SECURITY_TEST_REPORT.md](SECURITY_TEST_REPORT.md). |
+| Pending Git operation | From the clean checkpoint checkout, the user manually pushes the documentation-only checkpoint with `git push origin HEAD:refs/heads/security/frontend-hardening`. The next session verifies the remote security ref, `main`, and observable deployment records after confirmation. No automated push or authentication. |
+| Next approved work | Phase 9 awaits explicit approval. Audit receipt image selection and upload limits, validate format and extension, empty and oversized files, image dimensions, selection count, and duplicate submissions. Review preview URL cleanup if a preview is used. Cover rejection, session cleanup, and valid uploads with browser tests. Preserve the existing multipart API and document server-side validation requirements. |
+
+### Current findings through Phase 8
+
+| Findings | Status | Scope and remaining verification |
+| --- | --- | --- |
+| F-01–F-05, F-13, F-14 | FIXED AND VERIFIED | Covered stale account and request state, token lifecycle, API boundaries, data shape validation, cache bypass, and recognizable AI diagnostics and stale insight handling. Production authentication and server controls remain separate verification requirements. |
+| F-06, F-07 | PARTIALLY FIXED | Financial validation and mutation locks are verified. Single-expense deletion confirmation remains in Phase 13. Receipt confirmation and validated post-save details are verified. Phase 9 covers file checks, and an editable pre-save draft needs a separate backend contract. |
+| F-08–F-11 | Open | Versioned browser headers, environment ignore rules, advisory applicability and patched dependency verification, and archive deletion scope copy remain scheduled for later phases. See the baseline findings in [SECURITY_AUDIT.md](SECURITY_AUDIT.md). |
+| F-12 | PARTIALLY FIXED | Local testing is in place. The CI security gate remains scheduled for Phase 15. |
+| R-01 | No executable sink confirmed | Existing text and URL regression coverage passed. Phase 10 covers browser-level hardening. |
+| R-02–R-04 | PARTIALLY FIXED | Remaining evidence includes authenticated API cache headers and shared-cache policy, browser and AI provider retention, and live authenticated workflows and rate-limit header exposure. Successful live frontend-backend testing remains mandatory before production merge. |
+
+### Resume prompt
+
+> Continue the frontend security hardening from the checkout listed in SECURITY_PROGRESS.md. Read the tracker, verify the frontend root, origin, clean security branch, and the manual checkpoint push if I confirm it. Phases 1 through 8 are complete. Begin Phase 9 only when I explicitly approve it. Preserve the frontend-only scope, local phase commits with [skip netlify], manual pushes, no main merges or deployments, and separate approval before every next phase.
