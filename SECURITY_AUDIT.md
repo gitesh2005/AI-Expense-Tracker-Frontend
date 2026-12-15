@@ -132,3 +132,13 @@ Phase 5 preserved the current API routes and added no backend requirements for b
 | F-06 | PARTIALLY FIXED | The expense form rejects blank or oversize descriptions and malformed, zero, negative, oversized and overly precise amounts. It preserves text and user-entered amounts after rejected submissions and uses accessible field messages. Category updates require a supported category, and the existing in-flight guard still prevents duplicate writes. Browser tests verified both API boundaries and mobile-width form usability. Single-expense deletion confirmation remains scheduled for Phase 13. |
 
 Dashboard, category and monthly totals sum integer paise. Monetary labels use exact decimal formatting. Legacy negative amounts remain visible, and values with fractional paise are rounded for display only. The backend still supplies archive totals. Current expense entry has no editable date or currency field, search, filters, or pagination controls. Incoming dates still require valid calendar values, and the server still assigns the date for new expenses. Currency remains INR and the request body remains unchanged.
+
+## Phase 7 verification
+
+| Finding | Severity | Result | Evidence and remaining work |
+| --- | --- | --- | --- |
+| F-13 — API client used the default browser cache and referrer settings | Medium | FIXED AND VERIFIED | Before Phase 7, `src/api/axiosConfig.js` overrode redirect behavior without controlling Fetch cache mode or referrer policy. A cacheable authenticated mock response was reused by an ordinary browser request. The secured API request bypassed that known cached entry and did not replace it. The browser also verified no API referrer. Production authenticated cache exposure was unconfirmed. |
+| R-02 — Browser and API cache retention | Medium potential risk | PARTIALLY FIXED | API requests bypass the HTTP cache. Tests covered an account switch, checking both storage and dashboard state, and verified pending export cancellation and object URL cleanup. Authenticated production cache headers, shared cache configuration, and other browsers remain unverified. |
+| R-03 — Browser voice and receipt processing | Unconfirmed | PARTIALLY FIXED | The voice control indicates possible online processing. A mocked recognizer stops while hidden and late transcripts are discarded. The browser provider's retention and the receipt processor still require separate review. |
+
+The source and build review found no frontend financial persistence in IndexedDB, service workers, Cache Storage, analytics, or URL state. The export remains an explicit download. Disabled autofill and spellcheck reduce browser-managed exposure in the expense form, while login autocomplete remains available for password managers.

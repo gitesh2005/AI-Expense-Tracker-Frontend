@@ -49,7 +49,7 @@ api.interceptors.request.use((config) => {
     || configuredBase.username || configuredBase.password || configuredBase.search || configuredBase.hash
     || destination.origin !== approvedBase.origin
     || !destination.pathname.startsWith(`${approvedBase.pathname}/`)
-    || destination.username || destination.password || destination.hash) {
+    || destination.username || destination.password || destination.search || destination.hash) {
     throw new ApiError('The API destination is unavailable.');
   }
 
@@ -58,7 +58,7 @@ api.interceptors.request.use((config) => {
   config.allowAbsoluteUrls = true;
   config.params = undefined;
   config.adapter = 'fetch';
-  config.fetchOptions = { redirect: 'error' };
+  config.fetchOptions = { redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer' };
   config.withCredentials = false;
   delete config.auth;
   config.headers.delete('Authorization');

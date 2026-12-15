@@ -366,6 +366,7 @@ function Dashboard({ session, initialExpenses }) {
   const [uploadingScreenshot, setUploadingScreenshot] = useState(false);
   const [editingCategoryId, setEditingCategoryId] = useState(null);
   const recognitionRef = useRef(null);
+  const capturingVoice = useRef(false);
   const mutationPending = useRef(false);
   const readPending = useRef({ export: false, insight: false });
   const archiveRead = useRef(0);
@@ -373,16 +374,16 @@ function Dashboard({ session, initialExpenses }) {
 
   const fetchExpenses = useCallback(async () => {
     const records = await listExpenses(signal);
-    if (!signal.aborted) {
+    if (!signal.aborted && checkSession(session)) {
       setExpenses(records);
     }
-  }, [signal]);
+  }, [session, signal]);
 
   const fetchArchives = useCallback(async () => {
     const request = ++archiveRead.current;
     try {
       const records = await listArchives(signal);
-      if (request === archiveRead.current && !signal.aborted) {
+      if (request === archiveRead.current && !signal.aborted && checkSession(session)) {
         setArchives(records);
       }
     } catch (requestError) {
@@ -390,7 +391,7 @@ function Dashboard({ session, initialExpenses }) {
         throw requestError;
       }
     }
-  }, [signal]);
+  }, [session, signal]);
 
   useEffect(() => {
     let active = true;
@@ -427,21 +428,37 @@ function Dashboard({ session, initialExpenses }) {
     recognition.lang = 'en-IN';
     recognition.interimResults = false;
     recognition.onresult = (event) => {
+      if (!capturingVoice.current || document.hidden || signal.aborted || !checkSession(session)) {
+        return;
+      }
       setDescription(event.results[0][0].transcript);
       setEntryErrors((previous) => ({ ...previous, description: '' }));
     };
-    recognition.onend = () => setIsListening(false);
-    recognition.onerror = () => setIsListening(false);
+    const finishListening = () => {
+      capturingVoice.current = false;
+      setIsListening(false);
+    };
+    const handleVisibilityChange = () => {
+      if (document.hidden && capturingVoice.current) {
+        finishListening();
+        recognition.abort();
+      }
+    };
+    recognition.onend = finishListening;
+    recognition.onerror = finishListening;
     recognitionRef.current = recognition;
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      capturingVoice.current = false;
       recognition.onresult = null;
       recognition.onend = null;
       recognition.onerror = null;
       recognition.abort();
       recognitionRef.current = null;
     };
-  }, []);
+  }, [session, signal]);
 
   const metrics = useMemo(() => {
     const now = new Date();
@@ -491,11 +508,16 @@ function Dashboard({ session, initialExpenses }) {
       window.alert('Voice input is not supported in this browser. Try Chrome.');
       return;
     }
+    if (capturingVoice.current || document.hidden || !checkSession(session)) {
+      return;
+    }
 
+    capturingVoice.current = true;
     setIsListening(true);
     try {
       recognitionRef.current.start();
     } catch {
+      capturingVoice.current = false;
       setIsListening(false);
     }
   };
@@ -511,11 +533,11 @@ function Dashboard({ session, initialExpenses }) {
     try {
       await write();
       confirmed = true;
-      if (!signal.aborted) {
+      if (!signal.aborted && checkSession(session)) {
         await refresh();
       }
     } catch (requestError) {
-      if (signal.aborted) {
+      if (signal.aborted || !checkSession(session)) {
         return;
       }
       if (confirmed) {
@@ -627,7 +649,7 @@ function Dashboard({ session, initialExpenses }) {
     setError(null);
     try {
       const spreadsheet = await downloadExpenses(signal);
-      if (signal.aborted) {
+      if (signal.aborted || !checkSession(session)) {
         return;
       }
 
@@ -661,7 +683,7 @@ function Dashboard({ session, initialExpenses }) {
     setError(null);
     try {
       const nextSuggestion = await getInsight(signal);
-      if (!signal.aborted) {
+      if (!signal.aborted && checkSession(session)) {
         setSuggestion(nextSuggestion);
       }
     } catch (requestError) {
@@ -810,10 +832,11 @@ function Dashboard({ session, initialExpenses }) {
             </div>
             <span className="panel-caption">Type, speak, or upload a receipt</span>
           </div>
-          <form onSubmit={handleSubmit} className="expense-form">
+          <form onSubmit={handleSubmit} className="expense-form" autoComplete="off">
             <div className="input-with-mic">
               <input
                 type="text"
+                spellCheck={false}
                 aria-label="Expense description"
                 aria-invalid={Boolean(entryErrors.description)}
                 aria-describedby={entryErrors.description ? 'expense-description-error' : undefined}
@@ -825,7 +848,7 @@ function Dashboard({ session, initialExpenses }) {
                 }}
                 disabled={submitting}
               />
-              <button type="button" className={`mic-btn ${isListening ? 'listening' : ''}`} onClick={handleMicClick} title="Speak your expense" aria-label="Speak your expense" disabled={submitting}>
+              <button type="button" className={`mic-btn ${isListening ? 'listening' : ''}`} onClick={handleMicClick} title="Your browser may process voice input online" aria-label="Speak your expense" disabled={submitting}>
                 {isListening ? '🔴' : '🎤'}
               </button>
             </div>
@@ -856,7 +879,7 @@ function Dashboard({ session, initialExpenses }) {
               {entryErrors.amount && <div id="expense-amount-error">{entryErrors.amount}</div>}
             </div>
           )}
-          {isListening && <p className="listening-text">🎙️ Listening… speak now</p>}
+          {isListening && <p className="listening-text" role="status">🎙️ Listening… Your browser may process voice input online.</p>}
         </section>
 
         <section className="insight-row">

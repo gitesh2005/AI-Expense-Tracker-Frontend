@@ -80,3 +80,18 @@ The new browser cases verified safe status messages, retention of a session on 4
 | `git diff --check` | Passed. |
 
 The new cases covered bad amount syntax, negative and zero values, excessive scale and length, blank and overlong descriptions, boundary POST bodies, rejected categories, draft retention after a 422, mobile-width form behavior, signed historical entries, exact archive and dashboard display, and large integer totals. The existing invalid-date and duplicate-submit regressions also passed. All application requests in the browser tests were mocked. No production mutations or authenticated operations were used.
+
+## Phase 7 — Sensitive financial data protection
+
+| Command or check | Result |
+| --- | --- |
+| `npm.cmd test` | Final run had 62 executed, 62 passed, 0 failed, 0 skipped. Includes five new tests and 57 previous cases. |
+| `npm.cmd run lint` | Passed, exit 0. |
+| `npm.cmd run build` | Passed, exit 0. Vite transformed 650 modules. The 633.98 kB JavaScript bundle retained the existing chunk-size warning. |
+| Production frontend document | HTTP 200 with the same Netlify ETag and `Cache-Control: public,max-age=0,must-revalidate` for the public HTML shell. |
+| Credential-free Render probes | Public health and protected expense probes timed out. A standalone health retry also timed out. Authenticated production cache directives were outside the available verification. |
+| `git diff --check` | Passed. |
+
+The cache test used synthetic accounts on a real localhost HTTP connection without Playwright route interception. An ordinary request reused a fresh cacheable response, while the app's next request returned new ledger data. A later ordinary request still saw the older cached response, demonstrating that app requests bypassed and did not update that cache entry. The test also checked account switching, request referrers, local storage, tab storage, Cache Storage, IndexedDB and browser logs. The other cases verified query rejection, export cancellation after logout, object URL revocation, and voice cleanup with a simulated visibility change.
+
+The initial run had 58 passes and four timeouts because a mock route intercepted Vite modules under `/src/api/`. The mock was narrowed to API paths before the clean rerun. No tests sent production credentials or performed production mutations. Other browser engines, managed caches outside the test context, and browser speech provider retention remain unverified.

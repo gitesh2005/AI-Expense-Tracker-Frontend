@@ -21,6 +21,16 @@ The React app switches between sign-in, session verification and the dashboard w
 
 On `pagehide`, the app aborts in-flight requests and removes private UI. On restoration it checks tab storage, sign-out markers and expiry before revalidating with the backend. Chromium tests exercise real Back navigation and simulated back/forward-cache events. On an authenticated restore, unsaved drafts are cleared and account data reloads. Browser snapshots, managed response caches and server-side authorization remain outside the frontend's control. [MDN pagehide](https://developer.mozilla.org/en-US/docs/Web/API/Window/pagehide_event) · [MDN pageshow](https://developer.mozilla.org/en-US/docs/Web/API/Window/pageshow_event)
 
+## Financial data and downloads
+
+The dashboard keeps financial records, receipt files, draft descriptions, and insights in memory for the active view. The app has no analytics SDK, service worker, IndexedDB, or application-managed Cache Storage. The expense form disables autofill and browser spellchecking for the expense description. The browser can still manage downloads and its own profile data.
+
+API requests use Fetch `cache: 'no-store'` and `referrerPolicy: 'no-referrer'`, and the client rejects query strings. Current app endpoints use JSON or multipart bodies and require no query parameters. The cache mode keeps app API requests from reading or updating the browser's HTTP cache. Browser JavaScript cannot delete existing managed HTTP cache entries or set the server's response policy. [MDN Fetch cache modes](https://developer.mozilla.org/en-US/docs/Web/API/Request/cache)
+
+Excel exports are user-initiated. The client checks that the session is still current before creating a temporary download URL and revokes it after the click. Logout cancels pending exports. Files already saved to disk remain available to anyone who can access them.
+
+Voice capture requires an explicit microphone action, stops when the document becomes hidden, and discards late results after capture ends or the session changes. The app warns that the browser may process audio online. Browser speech providers handle their own processing and retention.
+
 ## Rendering and secrets
 
 - Render descriptions, profile values, receipt results, summaries and other external text as React text. Keep URLs and CSS class names under application control.

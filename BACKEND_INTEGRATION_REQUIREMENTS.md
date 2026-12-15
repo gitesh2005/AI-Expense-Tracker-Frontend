@@ -10,6 +10,12 @@ The reviewed controllers expose no refresh, revoke, or logout endpoint. The fron
 
 The frontend uses the existing authenticated `GET /api/expenses` response to open the dashboard on sign-in and when restoring a session. It reuses that response for the initial ledger and requests archives only after the check succeeds. This flow uses the existing expense-array response and 401 handling. It requires no new backend route or response field.
 
+## Sensitive response caching
+
+The frontend requests browser cache bypass through Fetch `cache: 'no-store'` and suppresses the request referrer. The backend and its intermediaries must independently prevent caching of authenticated expense lists, archives, insights, account responses, receipt results, and XLSX exports. Verify `Cache-Control: no-store` on authenticated responses and relevant error responses. Confirm these routes bypass shared caches. Frontend request flags do not enforce the backend's response headers or delete existing browser cache contents. [MDN Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control)
+
+The frontend client currently sends no query parameters. If the frontend later uses the backend's existing optional pagination, allowlist and validate only the public page and size values. Credentials and financial details belong in request headers or bodies as appropriate.
+
 ## CORS, API errors and uploads
 
 - The frontend's cross-origin bearer requests require the deployed Netlify origin on the backend CORS allowlist, with `Authorization` and `Content-Type` allowed and support for the applicable HTTP methods and preflight. Live preflights verified these headers for login, registration and protected expense retrieval from the production Netlify origin. Successful end-to-end testing with an authorized account and the release candidate is still required before the final production merge.
