@@ -103,3 +103,13 @@ Phase 2 added one development dependency, Playwright Test. A fresh lockfile inst
 | F-04 | PARTIALLY FIXED | `src/api/axiosConfig.js` binds bearer headers to the Render API or development proxy and rejects redirects. Login and registration send no bearer header. Playwright verified headers, cross-origin rejection and no automatic 401 retry. Remaining request deadlines, error status and schema work stay in Phase 5. |
 
 Phase 3 authentication changes passed 26 Chromium tests against mocked responses and matched the reviewed Spring Boot contract. Initial Render health and preflight probes timed out. On retry, live health returned HTTP 200, a credential-free request to the protected expense endpoint returned HTTP 401 with CORS for the production Netlify origin, and login, registration and bearer-request preflights returned HTTP 200 with the expected CORS headers. Successful authenticated live frontend–backend testing is a mandatory requirement before the final production merge and remains pending.
+
+## Phase 4 verification
+
+| Finding | Result | Evidence and remaining work |
+| --- | --- | --- |
+| F-01 | FIXED AND VERIFIED | Browser tests showed a real opener tab discards the copied token. A simulated clone of tab storage signed out when its source session ended, while an independently signed-in tab stayed active. Cross-tab markers require shared storage. Only the backend can revoke a token. |
+| F-02 | FIXED AND VERIFIED | Dashboard mounting requires a successful protected response for the current session. Chromium tests covered account switching, cancellation, no archive request before verification, Back after logout, and revalidation after simulated browser restoration. No authenticated production session was used. |
+| R-02 | PARTIALLY FIXED | Private DOM is removed on `pagehide` and a restored document checks and revalidates the current session. Browser-managed snapshots, other browser engines, and live API cache directives remain verification limits. Sensitive caching remains in Phase 7. |
+
+The guard uses the existing protected expense route and skips independent archive loading until it succeeds. A transient error keeps the dashboard closed until the user retries or signs out. The app continues to use its existing single-page view and does not take redirect destinations from URL parameters.

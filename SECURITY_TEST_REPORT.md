@@ -45,3 +45,14 @@ The export check uses mock bytes with the expected media type and does not open 
 | `git diff --check` | Passed. |
 
 The session cases covered login, registration, bearer request headers, reload, independent tabs, legacy storage cleanup, expired and malformed tokens, storage fallback, authenticated 401 without retries, logout state cleanup, pending request cancellation and blocked external destinations and redirects. Browser tests used synthetic JWT-shaped fixtures to exercise local parsing and request behavior. Live authenticated login, registration and protected browser flows remain unverified. Successful live frontend–backend integration testing is mandatory before the final production merge. Browser back/forward cache and cross-browser verification remain open.
+
+## Phase 4 — Protected routes and session handling
+
+| Command | Result |
+| --- | --- |
+| `npm.cmd test` | 35 executed, 35 passed, 0 failed, 0 skipped. The 26 existing tests and nine new cases ran in desktop Chromium with mocked API responses. |
+| `npm.cmd run lint` | Passed, exit 0. |
+| `npm.cmd run build` | Passed, exit 0. The 626.34 kB JavaScript bundle retained the existing chunk-size warning. |
+| `git diff --check` | Passed. |
+
+The new cases cover signed-out navigation with a redirect-like parameter, delayed session verification, retry after a verification error, a real opener tab, cloned-tab storage and independent sign-ins, actual Back navigation after logout, DOM removal before simulated cache restoration, rejection of a changed session on restore, and pending sign-in cancellation. The browser-history tests programmatically fire persisted page events to verify the app's back/forward cache handling. They do not establish that every browser caches a page in the same way. Cloning tab storage simulates browser duplication. The tests used no production credentials or records, and end-to-end live integration remains required before merge.

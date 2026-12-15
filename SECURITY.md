@@ -4,7 +4,7 @@
 
 Spring Boot issues the bearer access token and verifies its signature, expiry and permissions. The frontend checks token shape and expiration before restoring a session or sending an authenticated request. Decoded claims are used for expiry and account display only. Login and registration send credentials in the JSON request body to the approved API.
 
-The frontend keeps one active session in memory and stores only the raw access token in `sessionStorage` to preserve reloads in the same tab. It removes the old persistent `localStorage` entry without restoring its contents. This requires a fresh sign-in for users with only a legacy session. When tab storage is unavailable, sign-in works in memory until reload.
+The frontend keeps one active session in memory. It stores the access token and an opaque session-group ID in `sessionStorage` to preserve reloads in the same tab. It removes the old persistent `localStorage` entry without restoring its contents. This requires a fresh sign-in for users with only a legacy session. When tab storage is unavailable, sign-in works in memory until reload.
 
 | Approach | Trade-off |
 | --- | --- |
@@ -13,7 +13,13 @@ The frontend keeps one active session in memory and stores only the raw access t
 | Memory | Minimizes storage lifetime and signs the user out on a full reload. Code executing within the origin can still use an active session. |
 | HttpOnly cookie | Prevents scripts from reading the cookie value. It requires a backend session contract and CSRF protection. Code executing within the origin can still perform actions through the browser session. [OWASP storage guidance](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html#local-storage) |
 
-The frontend removes its tab token when the session expires, the API rejects the current bearer token, or the user signs out. Ending a session cancels its pending requests and unmounts its dashboard, including expense lists, archives, AI suggestions, draft inputs and microphone state. This does not revoke a server-issued token. Separately opened authenticated tabs have their own sessions.
+The frontend removes its tab token when the session expires, the API rejects the current bearer token, or the user signs out. Ending a session cancels its pending requests and unmounts its dashboard, including expense lists, archives, AI suggestions, draft inputs and microphone state. A new document with an opener discards credentials copied from that opener and clears its opener reference. Copies of a tab session share a random group ID. A sign-out marker keyed by that ID lets copies discard the session when shared storage is available. The marker contains an expiration timestamp, and the app removes expired markers at startup. Independent sign-ins use different groups. Client sign-out does not revoke a server-issued token.
+
+## Protected view and browser history
+
+The React app switches between sign-in, session verification and the dashboard within the same page. It mounts the dashboard only after the existing protected expense-list request succeeds for the current session. Archives load after that check. Failed verification keeps the dashboard closed and lets the user retry or sign out.
+
+On `pagehide`, the app aborts in-flight requests and removes private UI. On restoration it checks tab storage, sign-out markers and expiry before revalidating with the backend. Chromium tests exercise real Back navigation and simulated back/forward-cache events. On an authenticated restore, unsaved drafts are cleared and account data reloads. Browser snapshots, managed response caches and server-side authorization remain outside the frontend's control. [MDN pagehide](https://developer.mozilla.org/en-US/docs/Web/API/Window/pagehide_event) · [MDN pageshow](https://developer.mozilla.org/en-US/docs/Web/API/Window/pageshow_event)
 
 ## Rendering and secrets
 

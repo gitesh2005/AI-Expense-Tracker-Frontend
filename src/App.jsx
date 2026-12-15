@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Cell,
   Legend,
@@ -9,7 +10,10 @@ import {
 } from 'recharts';
 
 import api from './api/axiosConfig';
-import { endSession, getSession, initialSessionExpired, SESSION_ENDED_EVENT, startSession } from './api/authStorage';
+import {
+  checkSession, endSession, getSession, initialSessionExpired,
+  onSessionStorageChange, SESSION_ENDED_EVENT, startSession,
+} from './api/authStorage';
 import './App.css';
 
 const COLORS = ['#79e2b0', '#7aa7ff', '#f6b86b', '#ef87a7', '#b393ff', '#70d7e5', '#c49b84'];
@@ -19,6 +23,7 @@ const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
 const SPREADSHEET_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const SESSION_EXPIRED_NOTICE = 'Your session expired. Please sign in again.';
 const MAX_TIMER_DELAY = 2_147_483_647;
+const SESSION_CHECK_TIMEOUT_MS = 15_000;
 
 const currency = new Intl.NumberFormat('en-IN', {
   style: 'currency',
@@ -94,13 +99,22 @@ function AuthScreen({ onAuthenticated, notice }) {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const submitPending = useRef(false);
+  const pendingRequest = useRef(null);
+
+  useEffect(() => {
+    const cancelPending = () => pendingRequest.current?.abort();
+    window.addEventListener('pagehide', cancelPending);
+    return () => {
+      window.removeEventListener('pagehide', cancelPending);
+      cancelPending();
+    };
+  }, []);
 
   const isRegistering = mode === 'register';
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    if (submitPending.current) {
+    if (pendingRequest.current) {
       return;
     }
     const normalizedEmail = email.trim();
@@ -115,7 +129,8 @@ function AuthScreen({ onAuthenticated, notice }) {
       return;
     }
 
-    submitPending.current = true;
+    const controller = new AbortController();
+    pendingRequest.current = controller;
     setSubmitting(true);
     setError('');
 
@@ -123,7 +138,10 @@ function AuthScreen({ onAuthenticated, notice }) {
       const response = await api.post(`/auth/${isRegistering ? 'register' : 'login'}`, {
         email: normalizedEmail,
         password,
-      });
+      }, { signal: controller.signal });
+      if (controller.signal.aborted) {
+        return;
+      }
       const session = startSession(response.data);
       if (!session) {
         setError('The server did not return a valid session. Please try again.');
@@ -132,10 +150,14 @@ function AuthScreen({ onAuthenticated, notice }) {
 
       onAuthenticated(session);
     } catch (requestError) {
-      setError(getAuthErrorMessage(requestError, isRegistering));
+      if (!controller.signal.aborted) {
+        setError(getAuthErrorMessage(requestError, isRegistering));
+      }
     } finally {
-      submitPending.current = false;
-      setSubmitting(false);
+      pendingRequest.current = null;
+      if (!controller.signal.aborted) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -168,7 +190,7 @@ function AuthScreen({ onAuthenticated, notice }) {
           <p>{isRegistering ? 'Start building a clearer view of your spending.' : 'Your spending snapshot is waiting for you.'}</p>
         </div>
 
-        {notice && <div className="notice-box">{notice}</div>}
+        {notice && <div className="notice-box" role="status">{notice}</div>}
         {error && <div className="form-error" role="alert">{error}</div>}
 
         <form className="auth-form" onSubmit={handleSubmit}>
@@ -218,14 +240,41 @@ function AuthScreen({ onAuthenticated, notice }) {
 function App() {
   const [session, setSession] = useState(getSession);
   const [notice, setNotice] = useState(initialSessionExpired ? SESSION_EXPIRED_NOTICE : '');
+  const [pageSuspended, setPageSuspended] = useState(false);
+  const suspended = useRef(false);
 
   useEffect(() => {
     const handleSessionEnded = (event) => {
       setSession(null);
       setNotice(event.detail === 'expired' ? SESSION_EXPIRED_NOTICE : '');
     };
+    const handlePageHide = () => {
+      suspended.current = true;
+      getSession()?.controller.abort();
+      // Remove private DOM before the browser can save this document for history navigation.
+      flushSync(() => setPageSuspended(true));
+    };
+    const handlePageShow = (event) => {
+      if (!suspended.current && !event.persisted) {
+        return;
+      }
+      suspended.current = false;
+      const current = getSession();
+      if (checkSession(current) && current.controller.signal.aborted) {
+        current.controller = new AbortController();
+      }
+      setPageSuspended(false);
+    };
     window.addEventListener(SESSION_ENDED_EVENT, handleSessionEnded);
-    return () => window.removeEventListener(SESSION_ENDED_EVENT, handleSessionEnded);
+    window.addEventListener('storage', onSessionStorageChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      window.removeEventListener(SESSION_ENDED_EVENT, handleSessionEnded);
+      window.removeEventListener('storage', onSessionStorageChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
   }, []);
 
   useEffect(() => {
@@ -236,11 +285,8 @@ function App() {
     let timer;
     const checkExpiry = () => {
       window.clearTimeout(timer);
-      const remaining = session.expiresAt - Date.now();
-      if (remaining <= 0) {
-        endSession(session, 'expired');
-      } else {
-        timer = window.setTimeout(checkExpiry, Math.min(remaining, MAX_TIMER_DELAY));
+      if (checkSession(session)) {
+        timer = window.setTimeout(checkExpiry, Math.min(Math.max(0, session.expiresAt - Date.now()), MAX_TIMER_DELAY));
       }
     };
     checkExpiry();
@@ -256,13 +302,71 @@ function App() {
     setSession(nextSession);
   };
 
+  if (pageSuspended) {
+    return null;
+  }
+
   return session
-    ? <Dashboard session={session} />
+    ? <SessionGate key={session.group} session={session} />
     : <AuthScreen onAuthenticated={handleAuthenticated} notice={notice} />;
 }
 
-function Dashboard({ session }) {
-  const [expenses, setExpenses] = useState([]);
+function SessionGate({ session }) {
+  const { signal } = session.controller;
+  const [expenses, setExpenses] = useState(null);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let mounted = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await api.get('/expenses', { signal, timeout: SESSION_CHECK_TIMEOUT_MS });
+        if (!Array.isArray(response.data)) {
+          throw new Error('Invalid expense response.');
+        }
+        if (mounted && checkSession(session) && !signal.aborted) {
+          setExpenses(response.data);
+        }
+      } catch (requestError) {
+        if (mounted && !signal.aborted) {
+          setError(getErrorMessage(requestError, 'Could not verify your session. Try again or sign out.'));
+        }
+      }
+    }, 0);
+    return () => {
+      mounted = false;
+      window.clearTimeout(timer);
+    };
+  }, [attempt, session, signal]);
+
+  if (expenses) {
+    return <Dashboard session={session} initialExpenses={expenses} />;
+  }
+
+  return (
+    <main className="session-check-page">
+      <section className="auth-card" aria-labelledby="session-check-title">
+        <div className="auth-card-header">
+          <h1 id="session-check-title">Checking your session</h1>
+        </div>
+        {error ? (
+          <>
+            <p className="form-error" role="alert">{error}</p>
+            <button type="button" className="primary-button auth-submit" onClick={() => {
+              setError('');
+              setAttempt((previous) => previous + 1);
+            }}>Try again</button>
+          </>
+        ) : <p className="notice-box" role="status">Loading your dashboard…</p>}
+        <button type="button" className="ghost-button" onClick={() => endSession(session)}>Sign out</button>
+      </section>
+    </main>
+  );
+}
+
+function Dashboard({ session, initialExpenses }) {
+  const [expenses, setExpenses] = useState(initialExpenses);
   const [archives, setArchives] = useState([]);
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
@@ -291,10 +395,10 @@ function Dashboard({ session }) {
   useEffect(() => {
     let active = true;
     const loadData = () => {
-      Promise.all([fetchExpenses(), fetchArchives()])
+      fetchArchives()
         .catch((requestError) => {
           if (active && requestError.response?.status !== 401) {
-            setError(getErrorMessage(requestError, 'Could not load your expenses. Please refresh and try again.'));
+            setError(getErrorMessage(requestError, 'Could not load your archives. Please refresh and try again.'));
           }
         })
         .finally(() => {
@@ -309,7 +413,7 @@ function Dashboard({ session }) {
       active = false;
       window.clearTimeout(loadTimer);
     };
-  }, [fetchArchives, fetchExpenses]);
+  }, [fetchArchives]);
 
   useEffect(() => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;

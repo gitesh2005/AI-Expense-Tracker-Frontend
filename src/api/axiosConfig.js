@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-import { endSession, getSession } from './authStorage';
+import { checkSession, endSession, getSession } from './authStorage';
 
 const PRODUCTION_API = 'https://ai-expense-tracker-ow9p.onrender.com/api';
 const baseURL = import.meta.env.VITE_API_BASE_URL?.trim() || PRODUCTION_API;
@@ -39,11 +39,8 @@ api.interceptors.request.use((config) => {
   }
 
   const session = getSession();
-  if (session && session.expiresAt <= Date.now()) {
-    endSession(session, 'expired');
-    throw new axios.CanceledError('The session has expired.');
-  }
-  if (!session || (config.signal && config.signal !== session.controller.signal)) {
+  if (!checkSession(session) || session.controller.signal.aborted
+    || (config.signal && config.signal !== session.controller.signal)) {
     throw new axios.CanceledError('The session is no longer active.');
   }
 

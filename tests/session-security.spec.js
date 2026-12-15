@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { mockToken } from './session-fixtures.js';
 
 const SESSION_KEY = 'expense-tracker-auth';
+const SESSION_GROUP_KEY = 'expense-tracker-session-group';
 const email = 'test@example.com';
 
 async function mockSessionApi(page, baseURL, overrides = {}) {
@@ -264,4 +265,191 @@ test('blocks unrelated destinations and redirects before sending credentials', a
   await page.getByRole('button', { name: 'Get an insight' }).click();
   await expect(page.getByRole('alert')).toContainText('Unable to reach the API.');
   expect(calls.filter(({ origin }) => origin === external)).toEqual([]);
+});
+
+test('keeps signed-out navigation on the sign-in screen without protected requests', async ({ page, baseURL }) => {
+  const { calls } = await mockSessionApi(page, baseURL);
+  await page.goto('/?next=https%3A%2F%2Funrelated.invalid%2Fdashboard#dashboard');
+
+  await expect(page.getByRole('heading', { name: 'Sign in to your dashboard' })).toBeVisible();
+  await expect(page.getByPlaceholder('What did you spend on?')).toHaveCount(0);
+  expect(calls).toEqual([]);
+  expect(new URL(page.url()).origin).toBe(new URL(baseURL).origin);
+});
+
+test('waits for a protected response before showing the account or loading archives', async ({ page, baseURL }) => {
+  let resolveExpenses;
+  const expenseReply = new Promise((resolve) => { resolveExpenses = resolve; });
+  const token = mockToken();
+  const { calls } = await mockSessionApi(page, baseURL, {
+    'GET /api/expenses': async (route) => {
+      await expenseReply;
+      await route.fulfill({ json: [] });
+    },
+  });
+  await page.addInitScript(({ key, value }) => sessionStorage.setItem(key, value), { key: SESSION_KEY, value: token });
+  const request = page.waitForRequest('**/api/expenses');
+  await page.goto('/');
+  try {
+    await request;
+    await expect(page.getByRole('heading', { name: 'Checking your session' })).toBeVisible();
+    await expect(page.getByText(email, { exact: true })).toHaveCount(0);
+    await expect(page.getByPlaceholder('What did you spend on?')).toHaveCount(0);
+    expect(calls.filter(({ path }) => path === '/api/expenses/archives')).toHaveLength(0);
+  } finally {
+    resolveExpenses();
+  }
+  await expect(page.getByText(email, { exact: true })).toBeVisible();
+  await expect(page.getByText('Data is up to date', { exact: false })).toBeVisible();
+  expect(calls.filter(({ path }) => path === '/api/expenses')).toHaveLength(1);
+});
+
+test('keeps the dashboard locked after a verification failure and permits an explicit retry', async ({ page, baseURL }) => {
+  let attempts = 0;
+  const { calls } = await mockSessionApi(page, baseURL, {
+    'GET /api/expenses': (route) => route.fulfill(
+      ++attempts === 1 ? { status: 503, json: { message: 'mock private detail' } } : { json: [] },
+    ),
+  });
+  await page.goto('/');
+  await signIn(page);
+
+  await expect(page.getByRole('alert')).toContainText('Could not verify your session.');
+  await expect(page.getByText(email, { exact: true })).toHaveCount(0);
+  expect(calls.map(({ path }) => path)).toEqual(['/api/auth/login', '/api/expenses']);
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText('Data is up to date', { exact: false })).toBeVisible();
+  expect(attempts).toBe(2);
+});
+
+test('discards the inherited token in a real opener tab', async ({ page, context, baseURL }) => {
+  await mockSessionApi(page, baseURL);
+  await openDashboard(page);
+  await context.addInitScript((key) => {
+    if (window.opener) {
+      window.name = sessionStorage.getItem(key) ? 'copied session' : 'empty session';
+    }
+  }, SESSION_KEY);
+  const popup = await Promise.all([
+    page.waitForEvent('popup'),
+    page.evaluate(() => { window.open('/', '_blank'); }),
+  ]).then(([child]) => child);
+
+  await expect(popup.getByRole('heading', { name: 'Sign in to your dashboard' })).toBeVisible();
+  expect(await popup.evaluate(() => ({ name: window.name, hasOpener: Boolean(window.opener) })))
+    .toEqual({ name: 'copied session', hasOpener: false });
+  expect(await readTokenStorage(popup)).toEqual({ persistent: null, tab: null });
+  await expect(page.getByText(email, { exact: true })).toBeVisible();
+});
+
+test('signs out another tab with cloned storage while preserving an independently issued tab session', async ({ page, context, baseURL }) => {
+  await mockSessionApi(page, baseURL);
+  await openDashboard(page);
+  const clonedStorage = await page.evaluate(() => Object.entries(sessionStorage));
+  const clonedTab = await context.newPage();
+  const clonedApi = await mockSessionApi(clonedTab, baseURL);
+  await clonedTab.addInitScript((entries) => {
+    for (const [key, value] of entries) {
+      sessionStorage.setItem(key, value);
+    }
+  }, clonedStorage);
+  await clonedTab.goto('/');
+  await expect(clonedTab.getByText('Data is up to date', { exact: false })).toBeVisible();
+
+  const independentTab = await context.newPage();
+  await mockSessionApi(independentTab, baseURL);
+  await openDashboard(independentTab);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+
+  await expect(clonedTab.getByRole('heading', { name: 'Sign in to your dashboard' })).toBeVisible();
+  expect((await readTokenStorage(clonedTab)).tab).toBeNull();
+  await expect(independentTab.getByText(email, { exact: true })).toBeVisible();
+  const protectedCalls = clonedApi.calls.length;
+  await clonedTab.reload();
+  await expect(clonedTab.getByRole('heading', { name: 'Sign in to your dashboard' })).toBeVisible();
+  expect(clonedApi.calls).toHaveLength(protectedCalls);
+});
+
+test('keeps a signed-out dashboard hidden when navigating back in browser history', async ({ page, baseURL }) => {
+  const { calls } = await mockSessionApi(page, baseURL);
+  await page.route('**/history-away', (route) => route.fulfill({
+    contentType: 'text/html', body: '<!doctype html><title>History test page</title><p>Away</p>',
+  }));
+  await openDashboard(page);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByRole('heading', { name: 'Sign in to your dashboard' })).toBeVisible();
+  const afterLogout = calls.length;
+
+  await page.goto('/history-away');
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Sign in to your dashboard' })).toBeVisible();
+  await expect(page.getByPlaceholder('What did you spend on?')).toHaveCount(0);
+  expect(calls).toHaveLength(afterLogout);
+});
+
+test('clears the private DOM during pagehide and revalidates before restoring it', async ({ page, baseURL }) => {
+  let reads = 0;
+  await mockSessionApi(page, baseURL, {
+    'GET /api/expenses': (route) => route.fulfill({ json: [{
+      id: 'one', category: 'Food', amount: 10, description: ++reads === 1 ? 'Before history' : 'After history',
+    }] }),
+  });
+  await openDashboard(page);
+  await expect(page.getByText('Before history')).toBeVisible();
+  await page.getByPlaceholder('What did you spend on?').fill('Mock unsaved draft');
+
+  const privateDomExists = await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    return Boolean(document.querySelector('.app-shell'));
+  });
+  expect(privateDomExists).toBe(false);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(page.getByText('After history')).toBeVisible();
+  await expect(page.getByText('Before history')).toHaveCount(0);
+  await expect(page.getByPlaceholder('What did you spend on?')).toHaveValue('');
+  expect(reads).toBe(2);
+});
+
+test('does not remount a cached dashboard after its tab session changes', async ({ page, baseURL }) => {
+  const { calls } = await mockSessionApi(page, baseURL);
+  await openDashboard(page);
+  const initialCalls = calls.length;
+  await page.evaluate((groupKey) => {
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    sessionStorage.removeItem(groupKey);
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  }, SESSION_GROUP_KEY);
+
+  await expect(page.getByRole('heading', { name: 'Sign in to your dashboard' })).toBeVisible();
+  expect((await readTokenStorage(page)).tab).toBeNull();
+  expect(calls).toHaveLength(initialCalls);
+});
+
+test('cancels a pending sign-in when the document is saved for browser history', async ({ page, baseURL }) => {
+  let releaseLogin;
+  const pendingLogin = new Promise((resolve) => { releaseLogin = resolve; });
+  const { calls } = await mockSessionApi(page, baseURL, {
+    'POST /api/auth/login': async (route) => {
+      await pendingLogin;
+      await route.fulfill({ json: { token: mockToken(), user: { email } } }).catch(() => {});
+    },
+  });
+  await page.goto('/');
+  const loginStarted = page.waitForRequest('**/api/auth/login');
+  await signIn(page);
+  await loginStarted;
+  const aborted = page.waitForEvent('requestfailed', (request) => new URL(request.url()).pathname === '/api/auth/login');
+
+  try {
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+    expect((await aborted).failure()?.errorText).toBe('net::ERR_ABORTED');
+  } finally {
+    releaseLogin();
+  }
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+
+  await expect(page.getByRole('heading', { name: 'Sign in to your dashboard' })).toBeVisible();
+  await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
+  expect((await readTokenStorage(page)).tab).toBeNull();
+  expect(calls.map(({ path }) => path)).toEqual(['/api/auth/login']);
 });

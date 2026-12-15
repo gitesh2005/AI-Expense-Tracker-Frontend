@@ -8,6 +8,8 @@ The frontend sends no bearer token on login or registration. Protected calls sen
 
 The reviewed controllers expose no refresh, revoke, or logout endpoint. The frontend clears local state on expiry or on a 401 from the active session and prompts for sign-in without replaying the request. The backend must validate signatures and expiry, enforce ownership on each operation, and decide whether to support server-side revocation. If refresh tokens are introduced, implement rotation and reuse detection in the backend and document concurrency, invalidation and retry semantics before adding frontend refresh.
 
+The frontend uses the existing authenticated `GET /api/expenses` response to open the dashboard on sign-in and when restoring a session. It reuses that response for the initial ledger and requests archives only after the check succeeds. This flow uses the existing expense-array response and 401 handling. It requires no new backend route or response field.
+
 ## CORS, API errors and uploads
 
 - The frontend's cross-origin bearer requests require the deployed Netlify origin on the backend CORS allowlist, with `Authorization` and `Content-Type` allowed and support for the applicable HTTP methods and preflight. Live preflights verified these headers for login, registration and protected expense retrieval from the production Netlify origin. Successful end-to-end testing with an authorized account and the release candidate is still required before the final production merge.
