@@ -174,14 +174,14 @@ test('signs out and discards account data and unsaved drafts', async ({ page, ba
   await openDashboard(page);
   await expect(page.getByText(firstRecord.description)).toBeVisible();
   await page.getByPlaceholder('What did you spend on?').fill('Personal draft');
-  await page.getByRole('spinbutton').fill('31');
+  await page.getByRole('textbox', { name: 'Amount (₹)' }).fill('31');
   await page.getByRole('button', { name: 'Sign out' }).click();
 
   await expect(page.getByRole('heading', { name: 'Sign in to your dashboard' })).toBeVisible();
   expect(await readTokenStorage(page)).toEqual({ persistent: null, tab: null });
   await signIn(page);
   await expect(page.getByText('second@example.com')).toBeVisible();
-  await expect(page.getByRole('spinbutton')).toHaveValue('');
+  await expect(page.getByRole('textbox', { name: 'Amount (₹)' })).toHaveValue('');
   await expect(page.getByPlaceholder('What did you spend on?')).toHaveValue('');
   await expect(page.getByText(firstRecord.description)).toHaveCount(0);
 });

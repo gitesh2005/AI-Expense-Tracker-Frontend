@@ -69,3 +69,14 @@ The new cases cover signed-out navigation with a redirect-like parameter, delaye
 | `git diff --check` | Passed. |
 
 The new browser cases verified safe status messages, retention of a session on 403, recovery from a deadline or network failure, 429 handling, delay and date `Retry-After` values, and the fallback for malformed headers. They also covered strict response shapes, unsafe or duplicate IDs, date and amount parsing, export and multipart compatibility, safe error objects, one in-flight write, and a failed refresh after a confirmed save. No production credentials or state-changing production requests were used. Visibility of `Retry-After` on an actual cross-origin 429 or 503 and authenticated end-to-end production testing remain pending.
+
+## Phase 6 — Financial input validation
+
+| Command or check | Result |
+| --- | --- |
+| `npm.cmd test` | 57 executed, 57 passed, 0 failed, 0 skipped. Includes 51 prior cases and six financial validation and precision cases. |
+| `npm.cmd run lint` | Passed, exit 0. |
+| `npm.cmd run build` | Passed, exit 0. Vite transformed 650 modules. The 633.43 kB JavaScript bundle retained the existing size warning. |
+| `git diff --check` | Passed. |
+
+The new cases covered bad amount syntax, negative and zero values, excessive scale and length, blank and overlong descriptions, boundary POST bodies, rejected categories, draft retention after a 422, mobile-width form behavior, signed historical entries, exact archive and dashboard display, and large integer totals. The existing invalid-date and duplicate-submit regressions also passed. All application requests in the browser tests were mocked. No production mutations or authenticated operations were used.

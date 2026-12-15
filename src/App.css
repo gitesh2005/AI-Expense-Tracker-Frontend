@@ -95,11 +95,11 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .entry-panel { margin-bottom: 18px; }
 .entry-heading { align-items: center; }
 .expense-form { align-items: stretch; display: flex; gap: 10px; margin-top: 18px; }
-.input-with-mic, .expense-form > input[type="number"] { background: #fbfdfc; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); min-height: 45px; }
+.input-with-mic, .expense-amount-input { background: #fbfdfc; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); min-height: 45px; }
 .input-with-mic { align-items: center; display: flex; flex: 1; padding-left: 13px; }
-.input-with-mic:focus-within, .expense-form > input[type="number"]:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(21, 155, 105, .1); outline: none; }
+.input-with-mic:focus-within, .expense-amount-input:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(21, 155, 105, .1); outline: none; }
 .input-with-mic input { background: transparent; border: 0; color: var(--ink); flex: 1; min-width: 0; outline: 0; padding: 0; }
-.expense-form > input[type="number"] { padding: 0 13px; width: 145px; }
+.expense-amount-input { padding: 0 13px; width: 145px; }
 .input-with-mic input::placeholder, .expense-form > input::placeholder { color: #9ca9a5; }
 .mic-btn { background: transparent; border: 0; border-radius: 8px; font-size: .95rem; height: 35px; margin-right: 5px; width: 35px; }
 .mic-btn:hover { background: var(--green-soft); }
@@ -197,7 +197,7 @@ button:disabled { cursor: not-allowed; opacity: .58; }
   .panel { padding: 17px; }
   .expense-form { flex-wrap: wrap; }
   .input-with-mic { flex-basis: 100%; }
-  .expense-form > input[type="number"] { flex: 1; width: auto; }
+  .expense-amount-input { flex: 1; width: auto; }
   .add-btn { flex: 1; }
   .upload-btn { flex-basis: 100%; }
   .monthly-bars { gap: 7px; }

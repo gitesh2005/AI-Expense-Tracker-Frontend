@@ -18,33 +18,24 @@ import {
   archiveExpenses, authenticate, createExpense, deleteArchive, deleteExpense,
   downloadExpenses, getInsight, listArchives, listExpenses, updateCategory, uploadScreenshot,
 } from './api/expenseApi';
+import { averagePaise, EXPENSE_CATEGORIES, formatMoney, validateExpense } from './finance';
 import './App.css';
 
 const COLORS = ['#79e2b0', '#7aa7ff', '#f6b86b', '#ef87a7', '#b393ff', '#70d7e5', '#c49b84'];
-const CATEGORIES = ['Food', 'Travel', 'Shopping', 'Bills', 'Entertainment', 'Health', 'Other'];
 const SUPPORTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
 const SESSION_EXPIRED_NOTICE = 'Your session expired. Please sign in again.';
 const MAX_TIMER_DELAY = 2_147_483_647;
 
-const currency = new Intl.NumberFormat('en-IN', {
-  style: 'currency',
-  currency: 'INR',
-  maximumFractionDigits: 2,
-});
-
-function formatMoney(value) {
-  return currency.format(Number.isFinite(value) ? value : 0);
-}
-
-function formatCompactMoney(value) {
+function formatCompactMoney(paise) {
+  const value = Number(paise) / 100;
   if (value >= 100000) {
     return `₹${(value / 100000).toFixed(1)}L`;
   }
   if (value >= 1000) {
     return `₹${(value / 1000).toFixed(1)}k`;
   }
-  return `₹${Math.round(value)}`;
+  return paise % 100n === 0n ? `₹${paise / 100n}` : formatMoney(paise);
 }
 
 function displayText(value, fallback = '') {
@@ -362,6 +353,7 @@ function Dashboard({ session, initialExpenses }) {
   const [archives, setArchives] = useState([]);
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
+  const [entryErrors, setEntryErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [writing, setWriting] = useState(false);
   const [loadingData, setLoadingData] = useState(true);
@@ -434,7 +426,10 @@ function Dashboard({ session, initialExpenses }) {
     recognition.continuous = false;
     recognition.lang = 'en-IN';
     recognition.interimResults = false;
-    recognition.onresult = (event) => setDescription(event.results[0][0].transcript);
+    recognition.onresult = (event) => {
+      setDescription(event.results[0][0].transcript);
+      setEntryErrors((previous) => ({ ...previous, description: '' }));
+    };
     recognition.onend = () => setIsListening(false);
     recognition.onerror = () => setIsListening(false);
     recognitionRef.current = recognition;
@@ -452,46 +447,42 @@ function Dashboard({ session, initialExpenses }) {
     const now = new Date();
     const currentKey = monthKey(now);
     const categoryTotals = new Map();
-    const monthlyTotals = {};
-    let totalSpent = 0;
-    let currentMonthTotal = 0;
+    const monthlyTotals = new Map();
+    let totalSpent = 0n;
 
     expenses.forEach((expense) => {
-      const value = expense.amount;
+      const value = expense.amountPaise;
       const category = displayText(expense.category, 'Other');
-      categoryTotals.set(category, (categoryTotals.get(category) ?? 0) + value);
+      categoryTotals.set(category, (categoryTotals.get(category) ?? 0n) + value);
       totalSpent += value;
 
       const date = getDateForExpense(expense);
       if (date) {
         const key = monthKey(date);
-        monthlyTotals[key] = (monthlyTotals[key] || 0) + value;
-        if (key === currentKey) {
-          currentMonthTotal += value;
-        }
+        monthlyTotals.set(key, (monthlyTotals.get(key) ?? 0n) + value);
       }
     });
 
     const chartData = [...categoryTotals]
-      .map(([name, value]) => ({ name, value }))
-      .sort((a, b) => b.value - a.value);
+      .sort(([, left], [, right]) => (left === right ? 0 : left > right ? -1 : 1))
+      .map(([name, paise]) => ({ name, value: Number(paise), formattedAmount: formatMoney(paise) }));
     const topCategory = chartData[0];
     const monthlyData = Array.from({ length: 6 }, (_, index) => {
       const date = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
       return {
         key: monthKey(date),
         label: monthLabel(date, true),
-        value: monthlyTotals[monthKey(date)] || 0,
+        amountPaise: monthlyTotals.get(monthKey(date)) ?? 0n,
       };
     });
 
     return {
       chartData,
-      currentMonthTotal,
+      currentMonthTotal: monthlyTotals.get(currentKey) ?? 0n,
       monthlyData,
       topCategory,
       totalSpent,
-      averageTransaction: expenses.length ? totalSpent / expenses.length : 0,
+      averageTransaction: averagePaise(totalSpent, expenses.length),
     };
   }, [expenses]);
 
@@ -549,16 +540,17 @@ function Dashboard({ session, initialExpenses }) {
     if (mutationPending.current) {
       return;
     }
-    const numericAmount = Number(amount);
-    if (!description.trim() || !Number.isFinite(numericAmount) || numericAmount <= 0) {
-      setError('Enter a description and a positive amount.');
+    const { expense, errors } = validateExpense(description, amount);
+    setEntryErrors(errors);
+    if (!expense) {
+      setError(null);
       return;
     }
 
     setSubmitting(true);
     try {
       await performMutation(
-        () => createExpense({ description: description.trim(), amount: numericAmount }, signal),
+        () => createExpense(expense, signal),
         () => {
           setDescription('');
           setAmount('');
@@ -683,7 +675,7 @@ function Dashboard({ session, initialExpenses }) {
   };
 
   const recentExpenses = [...expenses].reverse();
-  const maxMonthlyValue = Math.max(...metrics.monthlyData.map((item) => item.value), 1);
+  const maxMonthlyValue = Math.max(...metrics.monthlyData.map((item) => Number(item.amountPaise)), 1);
   const userEmail = displayText(session.email, 'Your account');
   let dataStatus = '● Data is up to date';
   if (dataOutOfDate) {
@@ -750,7 +742,7 @@ function Dashboard({ session, initialExpenses }) {
             <div>
               <p>Top category</p>
               <strong>{metrics.topCategory?.name || '—'}</strong>
-              <span>{metrics.topCategory ? formatMoney(metrics.topCategory.value) : 'Add an expense to begin'}</span>
+              <span>{metrics.topCategory?.formattedAmount ?? 'Add an expense to begin'}</span>
             </div>
           </article>
         </section>
@@ -773,10 +765,10 @@ function Dashboard({ session, initialExpenses }) {
                     <div className="bar-track">
                       <div
                         className={`month-bar ${item.key === monthKey(new Date()) ? 'current' : ''}`}
-                        style={{ height: `${item.value ? Math.max((item.value / maxMonthlyValue) * 100, 8) : 3}%` }}
-                        title={`${item.label}: ${formatMoney(item.value)}`}
+                        style={{ height: `${item.amountPaise ? Math.max((Number(item.amountPaise) / maxMonthlyValue) * 100, 8) : 3}%` }}
+                        title={`${item.label}: ${formatMoney(item.amountPaise)}`}
                       >
-                        {item.value > 0 && <span>{formatCompactMoney(item.value)}</span>}
+                        {item.amountPaise > 0n && <span>{formatCompactMoney(item.amountPaise)}</span>}
                       </div>
                     </div>
                     <small>{item.label}</small>
@@ -792,7 +784,7 @@ function Dashboard({ session, initialExpenses }) {
                 <p className="eyebrow">Where it goes</p>
                 <h2>Category mix</h2>
               </div>
-              <span className="panel-caption">All time</span>
+              <span className="panel-caption">{expenses.length === 1000 ? 'Latest 1,000 expenses' : 'All time'}</span>
             </div>
             {metrics.chartData.length === 0 ? (
               <p className="empty-text">No categories yet. Add an expense to see your mix.</p>
@@ -802,7 +794,7 @@ function Dashboard({ session, initialExpenses }) {
                   <Pie data={metrics.chartData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={58} outerRadius={82} paddingAngle={3}>
                     {metrics.chartData.map((entry, index) => <Cell key={entry.name} fill={COLORS[index % COLORS.length]} />)}
                   </Pie>
-                  <Tooltip formatter={(value) => formatMoney(Number(value))} />
+                  <Tooltip formatter={(_value, _name, entry) => entry.payload?.formattedAmount ?? '—'} />
                   <Legend iconType="circle" wrapperStyle={{ fontSize: '12px' }} />
                 </PieChart>
               </ResponsiveContainer>
@@ -820,18 +812,50 @@ function Dashboard({ session, initialExpenses }) {
           </div>
           <form onSubmit={handleSubmit} className="expense-form">
             <div className="input-with-mic">
-              <input type="text" placeholder="What did you spend on?" value={description} onChange={(event) => setDescription(event.target.value)} disabled={submitting} />
+              <input
+                type="text"
+                aria-label="Expense description"
+                aria-invalid={Boolean(entryErrors.description)}
+                aria-describedby={entryErrors.description ? 'expense-description-error' : undefined}
+                placeholder="What did you spend on?"
+                value={description}
+                onChange={(event) => {
+                  setDescription(event.target.value);
+                  setEntryErrors((previous) => ({ ...previous, description: '' }));
+                }}
+                disabled={submitting}
+              />
               <button type="button" className={`mic-btn ${isListening ? 'listening' : ''}`} onClick={handleMicClick} title="Speak your expense" aria-label="Speak your expense" disabled={submitting}>
                 {isListening ? '🔴' : '🎤'}
               </button>
             </div>
-            <input type="number" placeholder="Amount (₹)" min="0.01" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} disabled={submitting} />
+            <input
+              type="text"
+              inputMode="decimal"
+              className="expense-amount-input"
+              aria-label="Amount (₹)"
+              aria-invalid={Boolean(entryErrors.amount)}
+              aria-describedby={entryErrors.amount ? 'expense-amount-error' : undefined}
+              placeholder="Amount (₹)"
+              value={amount}
+              onChange={(event) => {
+                setAmount(event.target.value);
+                setEntryErrors((previous) => ({ ...previous, amount: '' }));
+              }}
+              disabled={submitting}
+            />
             <button type="submit" className="primary-button add-btn" disabled={writing}>{submitting ? 'Categorizing…' : 'Add expense'}</button>
             <label className="upload-btn">
               {uploadingScreenshot ? '📤 Reading…' : '📸 Receipt'}
                <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleScreenshotUpload} disabled={writing} />
             </label>
           </form>
+          {(entryErrors.description || entryErrors.amount) && (
+            <div className="form-error" role="alert">
+              {entryErrors.description && <div id="expense-description-error">{entryErrors.description}</div>}
+              {entryErrors.amount && <div id="expense-amount-error">{entryErrors.amount}</div>}
+            </div>
+          )}
           {isListening && <p className="listening-text">🎙️ Listening… speak now</p>}
         </section>
 
@@ -857,7 +881,7 @@ function Dashboard({ session, initialExpenses }) {
                 {recentExpenses.map((expense) => {
                   const category = displayText(expense.category, 'Other');
                   const categoryName = category.toLowerCase();
-                  const categoryStyle = CATEGORIES.find((name) => name.toLowerCase() === categoryName) || 'Other';
+                  const categoryStyle = EXPENSE_CATEGORIES.find((name) => name.toLowerCase() === categoryName) || 'Other';
                   return (
                     <li key={expense.id} className="expense-item">
                       <div className="exp-left">
@@ -866,9 +890,9 @@ function Dashboard({ session, initialExpenses }) {
                         <span className={`exp-category cat-${categoryStyle.toLowerCase()}`} onClick={() => { if (!writing) setEditingCategoryId(expense.id); }} title="Click to change category">{category} · edit</span>
                           {getDateForExpense(expense) && <time dateTime={expense.expenseDate}>{getDateForExpense(expense).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</time>}
                         </div>
-                        {editingCategoryId === expense.id && <select className="category-select" value={category} onChange={(event) => handleCategoryChange(expense.id, event.target.value)} onBlur={() => setEditingCategoryId(null)} disabled={writing} autoFocus>{CATEGORIES.map((name) => <option key={name} value={name}>{name}</option>)}</select>}
+                        {editingCategoryId === expense.id && <select className="category-select" value={category} onChange={(event) => handleCategoryChange(expense.id, event.target.value)} onBlur={() => setEditingCategoryId(null)} disabled={writing} autoFocus>{EXPENSE_CATEGORIES.map((name) => <option key={name} value={name}>{name}</option>)}</select>}
                       </div>
-                      <div className="exp-right"><span className="exp-amount">{formatMoney(expense.amount)}</span><button className="delete-btn" type="button" onClick={() => handleDelete(expense.id)} title="Delete expense" disabled={writing}>×</button></div>
+                      <div className="exp-right"><span className="exp-amount">{formatMoney(expense.amountPaise)}</span><button className="delete-btn" type="button" onClick={() => handleDelete(expense.id)} title="Delete expense" disabled={writing}>×</button></div>
                     </li>
                   );
                 })}
@@ -882,8 +906,10 @@ function Dashboard({ session, initialExpenses }) {
               <div className="archive-cards">
                 {[...archives].reverse().map((archive, index, visibleArchives) => {
                   const previous = visibleArchives[index + 1];
-                  const diff = previous?.totalAmount ? (((archive.totalAmount - previous.totalAmount) / previous.totalAmount) * 100).toFixed(1) : null;
-                  return <div key={archive.id} className="archive-card"><button className="archive-delete-btn" type="button" onClick={() => handleDeleteArchive(archive.id)} title="Delete this record" disabled={writing}>×</button><h3>{displayText(archive.monthLabel, 'Monthly archive')}</h3><p className="archive-total">{formatMoney(archive.totalAmount)}</p>{diff !== null && <p className={`archive-diff ${Number(diff) > 0 ? 'up' : 'down'}`}>{Number(diff) > 0 ? '↑' : '↓'} {Math.abs(diff)}% vs previous</p>}</div>;
+                  const diff = previous?.totalPaise
+                    ? ((Number(archive.totalPaise - previous.totalPaise) / Number(previous.totalPaise)) * 100).toFixed(1)
+                    : null;
+                  return <div key={archive.id} className="archive-card"><button className="archive-delete-btn" type="button" onClick={() => handleDeleteArchive(archive.id)} title="Delete this record" disabled={writing}>×</button><h3>{displayText(archive.monthLabel, 'Monthly archive')}</h3><p className="archive-total">{formatMoney(archive.totalPaise)}</p>{diff !== null && <p className={`archive-diff ${Number(diff) > 0 ? 'up' : 'down'}`}>{Number(diff) > 0 ? '↑' : '↓'} {Math.abs(diff)}% vs previous</p>}</div>;
                 })}
               </div>
             )}

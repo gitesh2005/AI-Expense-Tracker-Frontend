@@ -105,7 +105,7 @@ test('preserves literal special characters through expense entry and display', a
   await submitLogin(page);
   await expect(page.getByText('Your latest activity will show up here.', { exact: false })).toBeVisible();
   await page.getByPlaceholder('What did you spend on?').fill(entered);
-  await page.getByRole('spinbutton').fill('12.50');
+  await page.getByRole('textbox', { name: 'Amount (₹)' }).fill('12.50');
   await page.getByRole('button', { name: 'Add expense' }).click();
 
   await expect(page.locator('.exp-desc')).toHaveText(entered);

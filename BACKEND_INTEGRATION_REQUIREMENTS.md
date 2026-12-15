@@ -31,6 +31,12 @@ Expense and archive lists accept up to 1000 rows, the backend's default page siz
 
 The dashboard serializes writes within a session and preserves the last validated data if a refresh fails. A confirmed write followed by a failed refresh is reported as a saved change. An ambiguous network or timeout failure prompts the user to check the ledger before retrying. Cross-tab and server-side idempotency would require a documented backend contract.
 
+## Financial field validation
+
+Manual expense creation sends a trimmed description of at most 200 characters and a positive JSON number from ₹0.01 through ₹9,999,999,999.99, with at most two fractional digits. The frontend accepts a decimal point and omits group separators, signs and exponents in manual entry. The form leaves `expenseDate` unset so the backend assigns its date. When received, a calendar date must match the ISO date shape. Category updates use the existing seven values from the backend allowlist. The current UI has no user-controlled search, filter, pagination, or currency parameters.
+
+The dashboard sums the currently loaded expense list in integer paise and formats archive totals from the API. Historical signed values remain visible. Older sub-paisa values are rounded to the nearest paisa for display and aggregation. This frontend calculation does not change stored records or the backend export. Spring Boot remains responsible for write validation and authoritative financial calculations.
+
 ## Future HttpOnly-cookie option
 
 This option requires an approved backend change. The server would issue and invalidate a Secure, HttpOnly cookie with narrow scope and a SameSite policy appropriate to the frontend and API domains. With cross-site Netlify and Render domains, a directly shared browser flow may require `SameSite=None; Secure` and is subject to browser third-party cookie restrictions. A deliberately designed same-site deployment could support stronger SameSite settings.

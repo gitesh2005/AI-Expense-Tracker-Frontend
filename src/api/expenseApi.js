@@ -1,3 +1,4 @@
+import { EXPENSE_CATEGORIES, toPaise } from '../finance';
 import { ApiError } from './apiErrors';
 import api from './axiosConfig';
 
@@ -42,7 +43,11 @@ function readMoney(value) {
   if (!Number.isFinite(amount) || Math.abs(amount) > MAX_SAFE_MONEY) {
     throw invalidResponse();
   }
-  return amount;
+  const paise = toPaise(value);
+  if (paise === null) {
+    throw invalidResponse();
+  }
+  return paise;
 }
 
 function readExpense(row) {
@@ -53,7 +58,7 @@ function readExpense(row) {
     id: recordId(row.id),
     description: row.description,
     category: row.category ?? 'Other',
-    amount: readMoney(row.amount),
+    amountPaise: readMoney(row.amount),
     expenseDate: readDate(row.expenseDate ?? row.date),
   };
 }
@@ -62,7 +67,7 @@ function readArchive(row) {
   if (typeof row?.monthLabel !== 'string') {
     throw invalidResponse();
   }
-  return { id: recordId(row.id), monthLabel: row.monthLabel, totalAmount: readMoney(row.totalAmount) };
+  return { id: recordId(row.id), monthLabel: row.monthLabel, totalPaise: readMoney(row.totalAmount) };
 }
 
 function readList(value, readRow) {
@@ -116,6 +121,9 @@ export function uploadScreenshot(image, signal) {
 }
 
 export function updateCategory(id, category, signal) {
+  if (!EXPENSE_CATEGORIES.includes(category)) {
+    throw new ApiError('Choose a supported expense category.');
+  }
   return api.put(`/expenses/${recordId(id)}/category`, { category }, { signal });
 }
 

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { Buffer } from 'node:buffer';
+import { averagePaise, formatMoney, toPaise } from '../src/finance.js';
 import { mockToken } from './session-fixtures.js';
 
 const expense = { id: 'expense-one', description: 'Mock groceries', amount: 12.45, category: 'Food', expenseDate: '2026-03-04' };
@@ -47,7 +48,7 @@ async function openDashboard(page) {
 
 async function fillExpense(page) {
   await page.getByPlaceholder('What did you spend on?').fill('Mock expense draft');
-  await page.getByRole('spinbutton').fill('4.50');
+  await page.getByRole('textbox', { name: 'Amount (₹)' }).fill('4.50');
 }
 
 test('maps backend statuses to safe notices and keeps a forbidden session signed in', async ({ page, baseURL }) => {
@@ -284,4 +285,137 @@ test('retains the category, expense deletion, bulk archive, and archive deletion
     'DELETE /api/expenses',
     'DELETE /api/expenses/archives/archive-one',
   ]);
+});
+
+test('rejects malformed, negative, zero, excessively precise, and oversized amounts before a request', async ({ page, baseURL }) => {
+  const calls = await mockApi(page, baseURL);
+  await openDashboard(page);
+  await page.getByRole('textbox', { name: 'Expense description' }).fill('Mock expense draft');
+  const amount = page.getByRole('textbox', { name: 'Amount (₹)' });
+  const cases = [
+    ['', 'Enter an amount.'],
+    ['0', 'Enter an amount of at least'],
+    ['-0.01', 'Enter an amount of at least'],
+    ['1e2', 'using digits and a dot'],
+    ['+1.00', 'using digits and a dot'],
+    ['1,250.00', 'using digits and a dot'],
+    ['₹4.50', 'using digits and a dot'],
+    ['1.005', 'Use at most two decimal places.'],
+    ['10000000000.00', 'Use at most 10 digits'],
+    ['1'.repeat(33), 'using digits and a dot'],
+  ];
+  for (const [value, message] of cases) {
+    await amount.fill(value);
+    await page.getByRole('button', { name: 'Add expense' }).click();
+    await expect(page.getByRole('alert')).toContainText(message);
+    await expect(amount).toHaveAttribute('aria-invalid', 'true');
+    await expect(amount).toHaveAttribute('aria-describedby', 'expense-amount-error');
+    await expect(amount).toHaveValue(value);
+  }
+  expect(calls).not.toContain('POST /api/expenses');
+});
+
+test('preserves descriptions, sends valid boundary amounts, and lets users correct input', async ({ page, baseURL }) => {
+  const saved = [];
+  await mockApi(page, baseURL, {
+    'POST /api/expenses': (route) => {
+      saved.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: {} });
+    },
+    'GET /api/expenses': (route) => route.fulfill({
+      json: [expense, ...saved.map((row, index) => ({ ...expense, ...row, id: `saved-${index}` }))],
+    }),
+  });
+  await openDashboard(page);
+  const description = page.getByRole('textbox', { name: 'Expense description' });
+  const amount = page.getByRole('textbox', { name: 'Amount (₹)' });
+  const submit = page.getByRole('button', { name: 'Add expense' });
+  await amount.fill('.01');
+
+  await description.fill('   ');
+  await submit.click();
+  await expect(page.getByRole('alert')).toContainText('Enter an expense description.');
+  await description.fill('x'.repeat(201));
+  await submit.click();
+  await expect(page.getByRole('alert')).toContainText('Keep the description within 200 characters.');
+  await expect(description).toHaveValue('x'.repeat(201));
+  expect(saved).toHaveLength(0);
+
+  const special = 'Café & chaat < ₹50 — 😀 ';
+  const limit = special + 'x'.repeat(200 - special.length);
+  await description.fill(limit);
+  await expect(description).toHaveAttribute('aria-invalid', 'false');
+  await submit.click();
+  await expect(page.getByText(limit)).toBeVisible();
+  expect(saved[0]).toEqual({ description: limit, amount: 0.01 });
+
+  await description.fill('  Invoice & supplies  ');
+  await amount.fill('9999999999.99');
+  await submit.click();
+  await expect(page.getByText('Invoice & supplies')).toBeVisible();
+  expect(saved[1]).toEqual({ description: 'Invoice & supplies', amount: 9999999999.99 });
+});
+
+test('retains a valid draft after backend validation fails and keeps the form usable at mobile width', async ({ page, baseURL }) => {
+  const calls = await mockApi(page, baseURL, {
+    'POST /api/expenses': { status: 422, json: { message: internalMessage } },
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openDashboard(page);
+  const description = page.getByRole('textbox', { name: 'Expense description' });
+  const amount = page.getByRole('textbox', { name: 'Amount (₹)' });
+  await description.fill('Mock mobile draft');
+  await amount.fill('003.50');
+  await page.getByRole('button', { name: 'Add expense' }).click();
+
+  await expect(page.getByRole('alert')).toContainText('Check the information you entered');
+  await expect(description).toHaveValue('Mock mobile draft');
+  await expect(amount).toHaveValue('003.50');
+  await expect(amount).toHaveAttribute('inputmode', 'decimal');
+  expect(calls.filter((call) => call === 'POST /api/expenses')).toHaveLength(1);
+  const formBounds = await page.locator('.expense-form').boundingBox();
+  expect(formBounds.x + formBounds.width).toBeLessThanOrEqual(390);
+});
+
+test('rejects unsupported categories before making a request', async ({ page, baseURL }) => {
+  const calls = await mockApi(page, baseURL);
+  await openDashboard(page);
+  const message = await page.evaluate(async () => {
+    const apiModule = '/src/api/expenseApi.js';
+    const { updateCategory } = await import(apiModule);
+    try {
+      await updateCategory('expense-one', 'Unsupported mock category');
+      return '';
+    } catch (error) {
+      return error.message;
+    }
+  });
+  expect(message).toBe('Choose a supported expense category.');
+  expect(calls.filter((call) => call.startsWith('PUT '))).toEqual([]);
+});
+
+test('displays exact dashboard totals and retains signed historical entries and backend archive totals', async ({ page, baseURL }) => {
+  const expenses = [0.1, 0.2, '-0.01', '1.005'].map((amount, index) => ({
+    ...expense, id: `expense-${index}`, description: `Mock spending ${index}`, amount,
+  }));
+  await mockApi(page, baseURL, {
+    'GET /api/expenses': { json: expenses },
+    'GET /api/expenses/archives': { json: [{ ...archive, totalAmount: '9999999999.99' }] },
+  });
+  await openDashboard(page);
+  await expect(page.locator('.metric-card').filter({ hasText: 'Total spent' }).locator('strong')).toHaveText('₹1.30');
+  await expect(page.locator('.metric-card').filter({ hasText: 'Average transaction' }).locator('strong')).toHaveText('₹0.33');
+  await expect(page.locator('.metric-card').filter({ hasText: 'Top category' })).toContainText('₹1.30');
+  await expect(page.getByRole('listitem').filter({ hasText: 'Mock spending 2' })).toContainText('-₹0.01');
+  await expect(page.locator('.archive-total')).toHaveText('₹9,99,99,99,999.99');
+});
+
+test('formats large paise totals exactly and handles rounding on both sides of zero', () => {
+  expect(formatMoney(9007199254740993n)).toBe('₹9,00,71,99,25,47,409.93');
+  expect(toPaise('1.005')).toBe(101n);
+  expect(toPaise('-1.005')).toBe(-101n);
+  expect(toPaise(5e-7)).toBe(0n);
+  expect(averagePaise(5n, 2)).toBe(3n);
+  expect(averagePaise(-5n, 2)).toBe(-3n);
+  expect(averagePaise(0n, 0)).toBe(0n);
 });

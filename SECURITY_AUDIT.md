@@ -124,3 +124,11 @@ The guard uses the existing protected expense route and skips independent archiv
 | R-04 | PARTIALLY FIXED | A credential-free Render retry returned HTTP 200 for health and all 12 route/method CORS preflights for the production Netlify origin. Authenticated acceptance and live rate-limit handling remain unverified. |
 
 Phase 5 preserved the current API routes and added no backend requirements for basic compatibility. Successful authenticated testing against the live backend remains mandatory before the production merge.
+
+## Phase 6 verification
+
+| Finding | Result | Evidence and remaining work |
+| --- | --- | --- |
+| F-06 | PARTIALLY FIXED | The expense form rejects blank or oversize descriptions and malformed, zero, negative, oversized and overly precise amounts. It preserves text and user-entered amounts after rejected submissions and uses accessible field messages. Category updates require a supported category, and the existing in-flight guard still prevents duplicate writes. Browser tests verified both API boundaries and mobile-width form usability. Single-expense deletion confirmation remains scheduled for Phase 13. |
+
+Dashboard, category and monthly totals sum integer paise. Monetary labels use exact decimal formatting. Legacy negative amounts remain visible, and values with fractional paise are rounded for display only. The backend still supplies archive totals. Current expense entry has no editable date or currency field, search, filters, or pagination controls. Incoming dates still require valid calendar values, and the server still assigns the date for new expenses. Currency remains INR and the request body remains unchanged.
