@@ -16,7 +16,7 @@ The build contains same-origin scripts, CSS and a favicon. It uses system fonts,
 
 ## Public configuration and verification
 
-- `VITE_API_BASE_URL` is public build configuration. The supported production value is `https://ai-expense-tracker-ow9p.onrender.com/api`. Update the frontend's API allowlist, CSP and backend CORS together if the origin changes.
+- `VITE_API_BASE_URL` is the only environment setting defined for browser code. `VITE_DEV_API_PROXY_TARGET` configures the local Vite server. Keep private variables in backend secret storage. The supported production value is `https://ai-expense-tracker-ow9p.onrender.com/api`. Update the frontend's API allowlist, CSP and backend CORS together if the origin changes.
 - Build with `npm.cmd ci` and `npm.cmd run build` on Windows. Confirm that `dist/_headers` matches `public/_headers` and that the production HTML references the built JavaScript and stylesheet. Review public artifacts for secrets independently of source-map settings.
 - Run `npm.cmd test` and `npm.cmd run lint`. Browser tests apply the packaged CSP in report-only and enforcement modes against the built app. Vite preview does not reproduce Netlify's cache processing.
 - With separate deployment approval, exercise the policy on a controlled Netlify preview before production. For a report-only trial in that isolated preview artifact, rename the CSP response field to `Content-Security-Policy-Report-Only`. Inspect browser violations locally and keep the enforced policy in the reviewed branch. Preview API calls need an approved CORS origin or mocked API. Never send private data to a public preview.

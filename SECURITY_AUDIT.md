@@ -169,3 +169,12 @@ The browser uses a raster allowlist and closes the decoded bitmap. File checks a
 | F-08 | Medium | The public HTML response lacked CSP, frame protection, no-sniff, referrer and permissions policies. | Open | PARTIALLY FIXED | `public/_headers` is published in the Vite output and its security policy is exercised against the built app. The observed production deploy still lacks the new headers. Production verification requires an approved deployment. |
 
 Netlify already redirected HTTP to HTTPS and served HSTS on the HTTPS document. The new configuration preserves revalidation for the public HTML shell and limits the app to its local assets and the approved Render API. See [deployment security](DEPLOYMENT_SECURITY.md) for the rollout and rollback.
+
+## Phase 11 — Secrets and environment variables
+
+| Finding ID | Severity | Vulnerability | Previous Status | Current Status | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| F-09 | Low | General and mode-specific environment files were eligible for accidental staging. | Open | FIXED AND VERIFIED | Git ignores private variants and permits the root public example. The regression test verifies seven ignored paths and one permitted path. |
+| F-16 | Medium potential risk | Vite's default prefix exposed unrelated values bearing the public prefix to browser code. | Open | FIXED AND VERIFIED | Automatic prefix exposure is disabled. Only the API base URL is defined for application code. A built test probe excludes the development proxy setting, sibling and prefix-sharing variables, and unprefixed server values. |
+
+The audit found no confirmed private credentials in the accessible frontend Git history, source, configuration, or current production output. No credential values were emitted. CI enforcement is scheduled for Phase 15. [Vite environment guidance](https://vite.dev/guide/env-and-mode)

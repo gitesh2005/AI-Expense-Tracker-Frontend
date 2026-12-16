@@ -42,7 +42,8 @@ Render insights and extracted fields as escaped text. Show a local message for k
 - Render descriptions, profile values, receipt results, summaries and other external text as React text. Keep URLs and CSS class names under application control.
 - Use the centralized API client for approved endpoints and validate response fields before using them. Show local error messages and avoid exposing response bodies, request metadata or auth headers through logs or the UI.
 - Keep passwords, tokens and financial records out of routes, query parameters, console output, analytics, persistent browser storage and shared test fixtures. Use mock credentials in tests.
-- Treat all client-side build variables as public. Keep signing keys, database credentials and AI provider keys in backend secret storage.
+- The Vite build defines only `VITE_API_BASE_URL` in browser code. The local development proxy setting stays in the Vite process. All data placed in browser code is public. Keep signing keys, database credentials and AI provider keys in backend secret storage.
+- Commit only the documented public `.env.example`. Keep private environment files local. Secret scans should report paths, lines and commit references with credential values redacted. If a real secret is exposed, coordinate rotation and any history changes with the maintainer.
 
 ## Hosting security
 

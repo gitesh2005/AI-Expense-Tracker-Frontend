@@ -36,6 +36,8 @@ For Netlify, set `VITE_API_BASE_URL` to that same value in the site's build
 environment and trigger a new deploy. This keeps the deployment configuration
 explicit while allowing the checked-in build fallback to work.
 
+Only the API base URL is exposed to the browser. The development proxy target configures the local Vite server. Git ignores private environment variants and tracks the public `.env.example`. Store private credentials on the backend.
+
 ## Supported receipt uploads
 
 The receipt picker accepts PNG, JPEG, and WebP images up to 5 MB, matching the

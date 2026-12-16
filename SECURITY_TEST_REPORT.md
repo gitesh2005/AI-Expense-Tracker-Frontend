@@ -131,3 +131,16 @@ The browser suite exercised real PNG, JPEG and WebP decoding and mocked the API.
 | Staged diff and targeted secret scan | Passed. Checked staged files and built assets for common credential signatures. |
 
 The local production build passed sign-in, ledger and charts, archives, AI insights, receipt upload, and Excel export with report-only and enforced CSP. The tests mocked the authorized Render API. Chromium blocked inline scripts, an unrelated connection attempt, and page framing. The browser policy allowed the app's microphone and disabled the camera. Actual speech recognition with microphone permission is pending. The initial four-test run exposed that Vite preview sets its own Cache-Control header. The test now checks the Netlify cache rules in the packaged artifact and exercises the other response headers in Chromium. Live Netlify rule processing, authenticated backend integration, and cross-browser behavior remain pending.
+
+## Phase 11 — Secrets and environment variables
+
+| Command or check | Result |
+| --- | --- |
+| `npm.cmd test -- --workers=4 --reporter=dot` | 90 executed, 90 passed, 0 failed, 0 skipped. Includes two new environment tests and 88 earlier regressions. |
+| `npm.cmd run lint` | Passed after excluding generated Playwright output from the lint target and importing the Node process API in the new test. |
+| `npm.cmd run build` | Passed, exit 0. The JavaScript and CSS have the same hashed filenames as the Phase 10 build. The bundle retains the existing size warning. |
+| Gitleaks 8.30.1, `git --log-opts="--all --full-history -m"` | No matches across the 16 reachable frontend commits at verification. The Windows scanner archive matched its published SHA-256 digest. Reports used full redaction. |
+| Gitleaks 8.30.1 working and build files | Zero matches in the source, public assets, browser tests, staged changes and production output. |
+| Supplemental redacted pattern scan | Checked 126 unique historical blobs, current source and configuration, and all six production files. Confirmed zero credential matches. The initial generic pattern also matched an HTML password autocomplete setting. Review confirmed those occurrences were UI attributes and the final scan narrowed the assignment pattern. The only environment filename tracked in local history was the public template. No ignored local environment files were present. |
+
+The regression test verifies that Vite includes the approved public URL and excludes the local proxy setting, unrelated injected variables, and settings whose names merely share the approved prefix. The production artifact contained the approved Render endpoint and no matching private credentials or source maps. Scans cover the accessible frontend repository and checked build artifacts. They cannot confirm that external hosting variables, other repositories, or unreachable historical objects contain no secrets.
