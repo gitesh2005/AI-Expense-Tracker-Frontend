@@ -178,3 +178,24 @@ Netlify already redirected HTTP to HTTPS and served HSTS on the HTTPS document. 
 | F-16 | Medium potential risk | Vite's default prefix exposed unrelated values bearing the public prefix to browser code. | Open | FIXED AND VERIFIED | Automatic prefix exposure is disabled. Only the API base URL is defined for application code. A built test probe excludes the development proxy setting, sibling and prefix-sharing variables, and unprefixed server values. |
 
 The audit found no confirmed private credentials in the accessible frontend Git history, source, configuration, or current production output. No credential values were emitted. CI enforcement is scheduled for Phase 15. [Vite environment guidance](https://vite.dev/guide/env-and-mode)
+
+## Phase 12 — Dependency and third-party security
+
+| Finding ID | Severity | Vulnerability | Previous Status | Current Status | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| F-10 | Critical advisory | The frontend lockfile contained advisory-affected build, lint and Node HTTP dependencies. | Open | FIXED AND VERIFIED | The full npm audit fell from ten affected package entries to zero. The production-only audit fell from one to zero. A clean Windows install from the final lockfile passed. |
+
+| Package and locked version | Highest advisory severity | Applicability in this frontend | Advisories |
+| --- | --- | --- | --- |
+| `cross-spawn` 7.0.6 → 7.1.2 | Critical | ESLint's Node process tooling on Windows. The static frontend has no such process path. | [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m), [GHSA-m6qr-m48x-3xhh](https://github.com/advisories/GHSA-m6qr-m48x-3xhh), [GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f) |
+| `follow-redirects` 1.16.0 → 1.16.3 | High | Axios's Node HTTP dependency. The app selects the browser Fetch adapter with redirects rejected. No frontend credential exposure was observed. | [GHSA-q3jh-wrc6-jgq8](https://github.com/advisories/GHSA-q3jh-wrc6-jgq8), [GHSA-8r9p-f939-6h3c](https://github.com/advisories/GHSA-8r9p-f939-6h3c), [GHSA-mrwp-f3q8-3g9p](https://github.com/advisories/GHSA-mrwp-f3q8-3g9p) |
+| `vite` 8.3.0 → 8.4.4 | High | Local development server and editor tooling. Netlify serves the static production output. | [GHSA-698v-4r3x-3vcv](https://github.com/advisories/GHSA-698v-4r3x-3vcv), [GHSA-r825-w8mm-5pxw](https://github.com/advisories/GHSA-r825-w8mm-5pxw), [GHSA-587h-7wmj-h5pm](https://github.com/advisories/GHSA-587h-7wmj-h5pm), [GHSA-9jrq-w75r-8gcw](https://github.com/advisories/GHSA-9jrq-w75r-8gcw), [GHSA-rq7h-c2jc-7f22](https://github.com/advisories/GHSA-rq7h-c2jc-7f22), [GHSA-vfpm-58rq-9qcg](https://github.com/advisories/GHSA-vfpm-58rq-9qcg) |
+| `brace-expansion` 5.0.9 → 5.1.4 | High | Glob parsing in the lint chain. | [GHSA-q2hr-2g5m-vwhr](https://github.com/advisories/GHSA-q2hr-2g5m-vwhr), [GHSA-qhr7-859c-m2p7](https://github.com/advisories/GHSA-qhr7-859c-m2p7), [GHSA-6j4f-fj2g-mc7p](https://github.com/advisories/GHSA-6j4f-fj2g-mc7p) |
+| `source-map-js` 1.2.1 → 1.3.0 | High | PostCSS tooling processes source maps during the build. | [GHSA-68fv-2mgg-jv7q](https://github.com/advisories/GHSA-68fv-2mgg-jv7q) |
+| `zod` 4.6.4 → 4.6.7 | High | React hooks lint tooling. Application response validation uses its own checks. | [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5) |
+| `minimatch` 10.2.6 → 11.0.13 | Moderate | ESLint glob evaluation. Updated ESLint 10.10.0 → 10.17.0 and its config array 0.23.5 → 0.23.7 to resolve two inherited audit entries. | [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249), [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4) |
+| `semver` 6.3.1 → 6.3.2 | Moderate | Babel toolchain range parsing. | [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6) |
+
+The update retained the existing direct dependency major versions. The lockfile resolves all dependencies through HTTPS on the public npm registry with integrity hashes. It preserves the optional Linux native bundles needed by the build toolchain. Only the existing optional macOS `fsevents` package has an install script marked in the lockfile. No package registry override or dependency override was added to the project.
+
+React, Axios, Recharts and the UI resources are bundled by Vite. The inspected frontend uses a same-origin favicon and system fonts. It has no externally hosted script, stylesheet, font, Markdown renderer, or analytics SDK. Subresource Integrity for third-party CDN assets is not applicable to the inspected resource set. CI-based dependency checks are scheduled for Phase 15.

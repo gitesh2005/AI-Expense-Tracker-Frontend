@@ -144,3 +144,17 @@ The local production build passed sign-in, ledger and charts, archives, AI insig
 | Supplemental redacted pattern scan | Checked 126 unique historical blobs, current source and configuration, and all six production files. Confirmed zero credential matches. The initial generic pattern also matched an HTML password autocomplete setting. Review confirmed those occurrences were UI attributes and the final scan narrowed the assignment pattern. The only environment filename tracked in local history was the public template. No ignored local environment files were present. |
 
 The regression test verifies that Vite includes the approved public URL and excludes the local proxy setting, unrelated injected variables, and settings whose names merely share the approved prefix. The production artifact contained the approved Render endpoint and no matching private credentials or source maps. Scans cover the accessible frontend repository and checked build artifacts. They cannot confirm that external hosting variables, other repositories, or unreachable historical objects contain no secrets.
+
+## Phase 12 — Dependency and third-party security
+
+| Command or check | Result |
+| --- | --- |
+| Baseline `npm.cmd audit --json` and `npm.cmd audit --omit=dev --json` | The full audit reported ten affected entries, including one critical, five high and four moderate. The production-only audit reported one high entry. |
+| `npm.cmd audit fix --package-lock-only --ignore-scripts` | Resolved within existing direct major versions without a forced upgrade. Vite and ESLint floors were raised to their verified versions. |
+| `npm.cmd ci` and final `npm.cmd ci --offline --no-audit` | Passed on Windows with Node 26.13.1 and npm 12.2.2. The final clean install restored 210 packages from the reviewed lockfile. |
+| Final full and production-only npm audits | Both passed, with zero reported advisories. |
+| `npm.cmd test -- --workers=4 --reporter=dot` | 90 executed, 90 passed, 0 failed, 0 skipped. The existing full suite covered the bundled UI, authentication, API integration, charts, receipt, AI and export, and hosting policy. |
+| `npm.cmd run lint` and `npm.cmd run build` | Passed. The first lint run picked up files from the temporary browser cache. Moving the tools under the ignored dependency directory resolved it. Vite 8.4.4 built 651 modules, with the existing large-chunk warning on the 638.37 kB bundle. The packaged Netlify header file still matches its source. |
+| Staged and production secret checks | Gitleaks found zero matches. The built bundle retained the approved Render URL and contained no matching private credentials. |
+
+All 236 package entries in the final lockfile record HTTPS npm registry URLs and integrity metadata. Optional native dependencies for Linux remain in the lockfile. This phase verified the Windows build and local browser behavior. Netlify's build environment and authenticated live API integration remain release verification items. Registry audits report known advisories at the time of the check. See [npm audit guidance](https://docs.npmjs.com/cli/v11/commands/npm-audit/).
