@@ -118,6 +118,11 @@ for (const reportOnly of [true, false]) {
     await expect(page.getByText('Test meal', { exact: true })).toBeVisible();
     await expect(page.getByText('July test snapshot')).toBeVisible();
     await expect(page.locator('.recharts-sector').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Archive & clear all expenses' }).click();
+    const archiveConfirmation = page.getByRole('alertdialog', { name: 'Archive and clear all expenses?' });
+    await expect(archiveConfirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(archiveConfirmation).toHaveCount(0);
     await page.getByRole('button', { name: 'Get an insight' }).click();
     await expect(page.getByText('Test budget advice')).toBeVisible();
 

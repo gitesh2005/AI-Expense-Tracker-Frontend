@@ -54,6 +54,13 @@ npm test
 
 The browser tests start a local Vite server and mock the API.
 
+The full suite runs in Chromium. To run the focused mobile and session workflows in Firefox, run the following commands in sequence.
+
+```bash
+npx playwright install firefox
+npm test -- --config=playwright.cross-browser.config.mjs
+```
+
 The frontend keeps the bearer token in tab-scoped session storage so signing in
 survives a reload. Existing sessions saved in persistent storage require a
 fresh sign-in after upgrade. The frontend clears the tab session on expiry,

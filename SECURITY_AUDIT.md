@@ -208,3 +208,11 @@ React, Axios, Recharts and the UI resources are bundled by Vite. The inspected f
 | F-11 | Medium | Archive wording implied a month-only operation, although the endpoint clears every expense owned by the user. | Open | FIXED AND VERIFIED | The button and dialog disclose all-month scope and explain that the saved summary cannot restore individual entries. Mobile Chromium verified the disclosure and cancellation. The API contract remains unchanged. |
 
 The modal uses a native dialog with Cancel as the initial focus and supports Escape. Success feedback follows a confirmed response and refresh. Failed writes preserve visible account data and display a local message. Passwords are masked initially and remasked after submission, mode change, or when the document becomes hidden. [WAI-ARIA alert dialog guidance](https://www.w3.org/WAI/ARIA/apg/patterns/alertdialog/)
+
+## Phase 14 — Automated frontend security testing
+
+| Finding ID | Severity | Vulnerability | Previous Status | Current Status | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| F-12 | Low | The repository originally lacked automated checks and CI enforcement. | PARTIALLY FIXED | PARTIALLY FIXED | The existing Chromium suite now covers exact monthly aggregation on mobile, cancellation of receipt processing after account switching, and account-scoped cooldowns. Three focused workflows also run in Firefox. CI enforcement awaits Phase 15. |
+
+The built-app policy tests exercise keyboard cancellation of the bulk archive confirmation under both report-only and enforced CSP. The new workflow tests intercept the API and reject unrelated origins. Authenticated live frontend-backend integration and broader browser testing remain release verification items.

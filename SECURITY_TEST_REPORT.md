@@ -169,3 +169,24 @@ All 236 package entries in the final lockfile record HTTPS npm registry URLs and
 | Staged and production secret checks | Gitleaks found zero matches. The built bundle retained the approved Render endpoint. |
 
 Coverage includes keyboard category editing, confirmation cancellation and focus, account-wide archive disclosure at 360 px, duplicate delete clicks, a delayed rate-limited deletion, safe error dismissal, session expiry with a confirmation open, password masking, and registration length bounds without truncation. The suite mocked the API. No production writes occurred. Authenticated live integration and cross-browser checks remain release verification items.
+
+## Phase 14 — Automated frontend security testing
+
+| Command or check | Result |
+| --- | --- |
+| `npm.cmd test -- --workers=4 --reporter=dot` | 98 executed, 98 passed, 0 failed, 0 skipped. Three new workflow cases and stronger production CSP assertions. |
+| `npm.cmd test -- --config=playwright.cross-browser.config.mjs --reporter=line` | Three focused Firefox cases executed, three passed, zero failed or skipped. |
+| `npm.cmd run lint` and `npm.cmd run build` | Passed. The unchanged runtime source produced the same JavaScript and CSS filenames as Phase 13. The existing 641.05 kB bundle-size warning remains. |
+| Staged and build secret checks | Gitleaks found zero matches. The compiled app still uses the approved Render origin. |
+
+### Coverage against the requested scenarios
+
+| Area | Exercised coverage |
+| --- | --- |
+| XSS, unsafe URLs, and errors | Literal rendering of user, AI, receipt, and archive fields. Safe error notices and export rejection. Enforced CSP rejects inline scripts, connections to unrelated origins and framing. |
+| Authentication and account isolation | Registration, login, protected navigation, malformed and expired tokens, 401 session termination, account switching, storage cleanup, and cancellation of delayed receipt responses. Signed-out pages do not render private records. |
+| API behavior | 401, 403, validation and service errors, 429 and Retry-After, timeouts, response contracts, duplicate submission guards, and isolation of authenticated cooldowns across accounts. |
+| Financial and upload validation | Boundaries for amounts, dates, descriptions and categories. Empty, oversized, malformed, mislabeled and unsupported receipt files are rejected. PNG, JPEG and WebP uploads use the existing multipart field. |
+| Feature regressions | Expense create, list, category update, and deletion. Dashboard charts, exact monthly aggregation, archive creation and deletion, AI insight generation, receipt processing, export, and mobile controls. |
+
+The three workflows shared with Firefox cover registration and logout at 375 px, switching accounts while a receipt response is pending, and isolation of the AI cooldown. The production CSP tests in Chromium also verify that the archive confirmation can be opened and canceled with the keyboard. The suite uses synthetic accounts, controlled browser clocks and mocked API responses. No production write or authenticated live integration was performed. Firefox exited during the first sandboxed launch. All three targeted cases passed on retry with approved host permissions. Full Firefox, Safari, and testing on physical mobile devices remain outside this run. [Playwright network mocking](https://playwright.dev/docs/network)
