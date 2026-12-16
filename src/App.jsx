@@ -21,11 +21,10 @@ import {
 import {
   averagePaise, EXPENSE_CATEGORIES, EXPENSE_DESCRIPTION_LIMIT, formatMoney, validateExpense,
 } from './finance';
+import { validateReceipt } from './receipt';
 import './App.css';
 
 const COLORS = ['#79e2b0', '#7aa7ff', '#f6b86b', '#ef87a7', '#b393ff', '#70d7e5', '#c49b84'];
-const SUPPORTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
-const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
 const SESSION_EXPIRED_NOTICE = 'Your session expired. Please sign in again.';
 const MAX_TIMER_DELAY = 2_147_483_647;
 
@@ -368,12 +367,14 @@ function Dashboard({ session, initialExpenses }) {
   const [exporting, setExporting] = useState(false);
   const [uploadingScreenshot, setUploadingScreenshot] = useState(false);
   const [pendingReceipt, setPendingReceipt] = useState(null);
+  const [checkingReceipt, setCheckingReceipt] = useState(false);
   const [receiptReview, setReceiptReview] = useState(null);
   const [editingCategoryId, setEditingCategoryId] = useState(null);
   const descriptionInput = useRef(null);
   const recognitionRef = useRef(null);
   const capturingVoice = useRef(false);
   const mutationPending = useRef(false);
+  const receiptCheckPending = useRef(false);
   const readPending = useRef({ export: false, insight: false });
   const ledgerRevision = useRef(0);
   const archiveRead = useRef(0);
@@ -621,25 +622,37 @@ function Dashboard({ session, initialExpenses }) {
     }
   };
 
-  const handleScreenshotSelect = (event) => {
+  const handleScreenshotSelect = async (event) => {
     const input = event.currentTarget;
+    const count = input.files.length;
     const file = input.files[0];
     input.value = '';
-    if (!file || mutationPending.current) {
+    if (!count || receiptCheckPending.current || mutationPending.current || signal.aborted || !checkSession(session)) {
       return;
     }
     setPendingReceipt(null);
     setReceiptReview(null);
-    if (!SUPPORTED_IMAGE_TYPES.has(file.type) || file.size > MAX_SCREENSHOT_BYTES) {
-      setError('Choose a PNG, JPEG, or WebP image no larger than 5 MB.');
+    if (count !== 1) {
+      setError('Choose one receipt image at a time.');
       return;
     }
     setError(null);
-    setPendingReceipt(file);
+    receiptCheckPending.current = true;
+    setCheckingReceipt(true);
+    try {
+      const validationError = await validateReceipt(file, signal);
+      if (!signal.aborted && checkSession(session)) {
+        if (validationError) setError(validationError);
+        else setPendingReceipt(file);
+      }
+    } finally {
+      receiptCheckPending.current = false;
+      if (!signal.aborted) setCheckingReceipt(false);
+    }
   };
 
   const handleScreenshotUpload = async () => {
-    if (!pendingReceipt || mutationPending.current || !checkSession(session)) {
+    if (!pendingReceipt || receiptCheckPending.current || mutationPending.current || signal.aborted || !checkSession(session)) {
       return;
     }
     const file = pendingReceipt;
@@ -911,7 +924,7 @@ function Dashboard({ session, initialExpenses }) {
             <button type="submit" className="primary-button add-btn" disabled={writing}>{submitting ? 'Categorizing…' : 'Add expense'}</button>
             <label className="upload-btn">
               {uploadingScreenshot ? '📤 Reading…' : '📸 Receipt'}
-               <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleScreenshotSelect} disabled={writing} />
+              <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleScreenshotSelect} disabled={writing || checkingReceipt} />
             </label>
           </form>
           {(entryErrors.description || entryErrors.amount) && (
@@ -935,6 +948,7 @@ function Dashboard({ session, initialExpenses }) {
               </div>
             </section>
           )}
+          {checkingReceipt && <p className="listening-text" role="status">Checking receipt image…</p>}
           {pendingReceipt && (
             <section className="notice-box" aria-label="Confirm receipt upload">
               <strong>{pendingReceipt.name}</strong>

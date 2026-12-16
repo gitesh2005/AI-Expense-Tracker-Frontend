@@ -107,3 +107,15 @@ The initial run had 58 passes and four timeouts because a mock route intercepted
 | `git diff --cached --check` and targeted secret checks | Passed. Checked staged files and production assets for common credential signatures and checked the bundle for the approved backend URL and direct provider endpoints. |
 
 Browser tests verified receipt opt-in and cancellation, single submission, validated saved details, four unusable success payloads, literal AI text, safe handling of recognizable provider diagnostics, stale insight suppression, and voice draft preservation. The tests used mocked browser APIs and HTTP responses for those flows. Authenticated live integration with an authorized account remains mandatory before the final production merge. Actual AI provider output and retention, browser speech provider retention, and other browser engines remain unverified.
+
+## Phase 9 — Screenshot and file-upload security
+
+| Command or check | Result |
+| --- | --- |
+| `npm.cmd test -- --workers=4 --reporter=dot` | 84 executed, 84 passed, 0 failed, 0 skipped. Includes 14 new cases and 70 prior regressions. |
+| `npm.cmd run lint` | Passed, exit 0. |
+| `npm.cmd run build` | Passed, exit 0. Vite transformed 651 modules and produced a 639.42 kB JavaScript chunk with the existing size warning. |
+| Live receipt verification | The credential-free Render receipt preflight timed out on two attempts. Phase 8 verified the same contract. An authenticated upload remains pending and requires explicitly authorized test scope. |
+| Staged diff and targeted secret scan | Passed. Staged files and production assets matched no targeted credential signatures. |
+
+The browser suite exercised real PNG, JPEG and WebP decoding and mocked the API. Negative cases covered an empty file, oversized request, MIME and extension checks, mislabeled SVG text, a truncated PNG, oversized edges and pixel count, multiple files, and a decode that completed after sign-out. The earlier receipt tests still cover cancel, single submission, safe errors and response review. The initial run was stopped after the stricter decoder exposed an invalid legacy PNG fixture. It was replaced with a valid synthetic PNG before the clean rerun. No production upload or write occurred. Other browser engines and server-side receipt controls still require verification.

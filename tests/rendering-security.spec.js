@@ -139,7 +139,7 @@ test('renders an extracted receipt description as text after reloading expenses'
   await page.locator('input[type="file"]').setInputFiles({
     name: 'receipt.png',
     mimeType: 'image/png',
-    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII=', 'base64'),
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==', 'base64'),
   });
   await page.getByRole('button', { name: 'Send and save receipt' }).click();
 

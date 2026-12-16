@@ -33,7 +33,7 @@ Voice capture requires an explicit microphone action, stops when the document be
 
 ## AI and voice features
 
-The browser sends receipts only to the approved backend after the user confirms the AI provider transfer and the immediate save. Keep files and review details in component memory. Treat the extraction response as untrusted data and review the saved ledger entry. Browser voice recognition can fill an empty description. Replacing a draft requires a separate user action.
+The browser sends receipts only to the approved backend after the user confirms the AI provider transfer and the immediate save. Keep files and review details in component memory. Receipt selection checks size, type, extension, raster headers and dimensions before confirmation. The browser releases the decoded bitmap as soon as validation ends. Server-side authorization and upload validation remain required. Treat the extraction response as untrusted data and review the saved ledger entry. Browser voice recognition can fill an empty description. Replacing a draft requires a separate user action.
 
 Render insights and extracted fields as escaped text. Show a local message for known service fallbacks and recognizable role and diagnostic output. The backend controls what the provider receives and what outputs reach the browser. Private AI credentials belong in backend secret storage.
 

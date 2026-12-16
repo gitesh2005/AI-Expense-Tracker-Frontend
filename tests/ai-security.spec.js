@@ -11,7 +11,7 @@ const receiptResult = {
 const file = {
   name: 'mock-receipt.png',
   mimeType: 'image/png',
-  buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP1sAAAAASUVORK5CYII=', 'base64'),
+  buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==', 'base64'),
 };
 
 async function openDashboard(page, overrides) {
@@ -175,4 +175,107 @@ test('requires review before voice transcription replaces an existing expense de
   await expect(description).toHaveValue('Suggested voice description');
   await expect(amount).toHaveValue('10.50');
   expect(calls).not.toContain('POST /api/expenses');
+});
+
+for (const [label, type, name] of [
+  ['PNG', 'image/png', 'receipt.PNG'],
+  ['JPEG', 'image/jpeg', 'receipt.jpg'],
+  ['WebP', 'image/webp', 'receipt.webp'],
+]) {
+  test('validates a real ' + label + ' and sends it as one multipart image after confirmation', async ({ page }) => {
+    const calls = await openDashboard(page, { 'POST /api/expenses/from-screenshot': { json: receiptResult } });
+    const image = await page.evaluate((mimeType) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 32;
+      canvas.height = 16;
+      const context = canvas.getContext('2d');
+      context.fillStyle = 'white';
+      context.fillRect(0, 0, 32, 16);
+      return canvas.toDataURL(mimeType);
+    }, type);
+    expect(image.startsWith('data:' + type + ';base64,')).toBe(true);
+    await page.locator('input[type="file"]').setInputFiles({
+      name, mimeType: type, buffer: Buffer.from(image.split(',')[1], 'base64'),
+    });
+    const confirm = page.getByRole('button', { name: 'Send and save receipt' });
+    await expect(confirm).toBeVisible();
+    expect(calls).not.toContain('POST /api/expenses/from-screenshot');
+    const request = page.waitForRequest('**/api/expenses/from-screenshot');
+    await confirm.click();
+    expect((await request).postDataBuffer().includes(Buffer.from('name="image"; filename="' + name + '"'))).toBe(true);
+    await expect(page.getByText('Receipt expense saved. Review the details below.')).toBeVisible();
+    expect(calls.filter((call) => call === 'POST /api/expenses/from-screenshot')).toHaveLength(1);
+  });
+}
+
+function pngHeaderWithDimensions(width, height) {
+  const header = Buffer.from(file.buffer.subarray(0, 24));
+  header.writeUInt32BE(width, 16);
+  header.writeUInt32BE(height, 20);
+  return header;
+}
+
+for (const { label, changes, message } of [
+  { label: 'empty file', changes: { buffer: Buffer.alloc(0) }, message: 'receipt is empty' },
+  { label: 'oversized multipart body', changes: { buffer: Buffer.alloc(5 * 1024 * 1024) }, message: 'smaller than 5 MiB' },
+  { label: 'unsupported extension', changes: { name: 'receipt.svg' }, message: 'matching file type and extension' },
+  { label: 'unsupported MIME type', changes: { mimeType: 'image/svg+xml' }, message: 'matching file type and extension' },
+  { label: 'mismatched MIME and extension', changes: { name: 'receipt.jpg' }, message: 'matching file type and extension' },
+  { label: 'SVG text presented as PNG', changes: { buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><text>Sample</text></svg>') }, message: 'does not match its image format' },
+  { label: 'truncated PNG with valid header', changes: { buffer: file.buffer.subarray(0, 24) }, message: 'does not match its image format' },
+  { label: 'oversized image edge', changes: { buffer: pngHeaderWithDimensions(8193, 1) }, message: '8192 pixels per side' },
+  { label: 'oversized pixel count', changes: { buffer: pngHeaderWithDimensions(8000, 4000) }, message: '24 million pixels' },
+]) {
+  test('blocks a receipt with ' + label + ' before it can be confirmed or sent', async ({ page }) => {
+    const calls = await openDashboard(page);
+    await page.locator('input[type="file"]').setInputFiles({ ...file, ...changes });
+    await expect(page.getByRole('alert')).toContainText(message);
+    await expect(page.getByRole('region', { name: 'Confirm receipt upload' })).toHaveCount(0);
+    expect(calls).not.toContain('POST /api/expenses/from-screenshot');
+  });
+}
+
+test('blocks multiple files and clears the previously staged receipt', async ({ page }) => {
+  const calls = await openDashboard(page);
+  const input = page.locator('input[type="file"]');
+  const confirmation = page.getByRole('region', { name: 'Confirm receipt upload' });
+  await input.setInputFiles(file);
+  await expect(confirmation).toBeVisible();
+  await input.evaluate((element) => {
+    const files = new DataTransfer();
+    files.items.add(new File(['first'], 'one.png', { type: 'image/png' }));
+    files.items.add(new File(['second'], 'two.png', { type: 'image/png' }));
+    element.files = files.files;
+    element.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await expect(page.getByRole('alert')).toContainText('one receipt image at a time');
+  await expect(confirmation).toHaveCount(0);
+  expect(calls).not.toContain('POST /api/expenses/from-screenshot');
+});
+
+test('discards a receipt if validation completes after sign-out and releases its bitmap', async ({ page }) => {
+  await page.addInitScript(() => {
+    const decode = window.createImageBitmap;
+    window.createImageBitmap = async (blob) => {
+      const bitmap = await decode(blob);
+      await new Promise((resolve) => { window.releaseReceiptDecode = resolve; });
+      return {
+        width: bitmap.width,
+        height: bitmap.height,
+        close() {
+          bitmap.close();
+          window.receiptBitmapClosed = true;
+        },
+      };
+    };
+  });
+  const calls = await openDashboard(page);
+  await page.locator('input[type="file"]').setInputFiles(file);
+  await expect.poll(() => page.evaluate(() => typeof window.releaseReceiptDecode)).toBe('function');
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.evaluate(() => window.releaseReceiptDecode());
+  await expect.poll(() => page.evaluate(() => window.receiptBitmapClosed)).toBe(true);
+  await expect(page.getByRole('textbox', { name: 'Email address' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Confirm receipt upload' })).toHaveCount(0);
+  expect(calls).not.toContain('POST /api/expenses/from-screenshot');
 });

@@ -152,3 +152,12 @@ The source and build review found no frontend financial persistence in IndexedDB
 | R-03 | Unconfirmed | Voice and receipt processor handling and retention. | Partially fixed | PARTIALLY FIXED | Receipt confirmation identifies the provider transfer before upload. A voice regression test verifies that a transcript cannot replace a draft without consent. Provider handling and retention remain unverified. |
 
 The backend uses the description for manual expense categorization and aggregate category totals for insights. Receipt extraction sends the image and saves the result. See [backend integration requirements](BACKEND_INTEGRATION_REQUIREMENTS.md) and [OWASP guidance on AI output handling](https://genai.owasp.org/llmrisk/llm052025-improper-output-handling/).
+
+## Phase 9 — Screenshot and file-upload security
+
+| Finding ID | Severity | Vulnerability | Previous Status | Current Status | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| F-15 | Medium | Receipt checks accepted empty or mislabeled files and placed no bounds on decoded dimensions. | Open | FIXED AND VERIFIED | Prior `src/App.jsx:624` relied on reported MIME and a raw 5 MiB maximum. `src/receipt.js` now checks size, extension, MIME, headers and dimensions before decoding. Chromium tests cover invalid inputs, working multipart uploads and logout cleanup. |
+| F-07 | Medium | Receipt extraction can create an inaccurate expense before editable review. | PARTIALLY FIXED | PARTIALLY FIXED | Explicit confirmation, stronger file checks and validated post-save review are verified. An editable pre-save preview still requires backend cooperation. |
+
+The browser uses a raster allowlist and closes the decoded bitmap. File checks are client-side defense in depth. Spring Boot source enforces authentication, upload size, nonempty files and declared MIME. The inspected receipt path forwards bytes to the provider without an independent signature or decoded-dimension check. Add and verify those server-side controls through separately approved backend work. [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
