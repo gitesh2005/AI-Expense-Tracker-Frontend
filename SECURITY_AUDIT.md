@@ -216,3 +216,11 @@ The modal uses a native dialog with Cancel as the initial focus and supports Esc
 | F-12 | Low | The repository originally lacked automated checks and CI enforcement. | PARTIALLY FIXED | PARTIALLY FIXED | The existing Chromium suite now covers exact monthly aggregation on mobile, cancellation of receipt processing after account switching, and account-scoped cooldowns. Three focused workflows also run in Firefox. CI enforcement awaits Phase 15. |
 
 The built-app policy tests exercise keyboard cancellation of the bulk archive confirmation under both report-only and enforced CSP. The new workflow tests intercept the API and reject unrelated origins. Authenticated live frontend-backend integration and broader browser testing remain release verification items.
+
+## Phase 15 — Frontend CI/CD security
+
+| Finding ID | Severity | Vulnerability | Previous Status | Current Status | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| F-12 | Low | The frontend lacked a versioned CI security gate. | PARTIALLY FIXED | PARTIALLY FIXED | The new workflow defines lockfile installation, lint, browser tests, build, and secret and dependency scanning under read-only permissions. Workflow lint and local equivalents passed. A hosted run and required check configuration are pending. |
+
+`.github/workflows/frontend-ci.yml` pins both official actions to verified full commit hashes and verifies the Linux Gitleaks archive by SHA-256 before extraction. Pull requests use the normal `pull_request` event. The workflow has no cloud environment, write token permission, production credential, or publishing step. Dependabot is configured for weekly npm and GitHub Actions pull requests once the file is on the default branch. [GitHub Actions secure use](https://docs.github.com/en/actions/reference/security/secure-use) · [Dependabot version updates](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/configure-version-updates)

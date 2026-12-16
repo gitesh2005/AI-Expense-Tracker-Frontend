@@ -49,6 +49,10 @@ Render insights and extracted fields as escaped text. Show a local message for k
 
 Netlify response policies are versioned in public/_headers. The production build uses same-origin scripts and styles and connects to the approved Render backend. See [deployment security](DEPLOYMENT_SECURITY.md) for verification and rollback.
 
+## Frontend CI
+
+The frontend workflow runs on pull requests and pushes for the main and security branches. Its token has read-only repository access. Checkout does not persist credentials, and the workflow never injects production secrets into builds. GitHub-hosted runners install from the npm lockfile with package lifecycle scripts disabled, audit dependencies, run lint and both browser suites, and scan Git history and build output with checksum-verified Gitleaks. The workflow has no deployment job. [GitHub Actions secure use](https://docs.github.com/en/actions/reference/security/secure-use)
+
 ## Reporting a vulnerability
 
 Report security issues privately to the repository maintainer. Use GitHub's private vulnerability reporting feature if enabled. Provide affected versions and impact, and remove credentials, private records and tokens from supporting material.

@@ -25,3 +25,9 @@ The build contains same-origin scripts, CSS and a favicon. It uses system fonts,
 ## Rollback
 
 With deployment approval, publish the last verified Netlify deploy through the site's deploy history. Check the public build and response headers after recovery. To reconcile source, revert only the policy commit through review. Keep database and backend rollback outside this procedure. [Netlify deploy management](https://docs.netlify.com/deploy/manage-deploys/manage-deploys-overview/)
+
+## CI and deployment approval
+
+`Frontend CI / Verify frontend` checks the frontend on pushes and pull requests for the main and security branches. It builds an artifact locally on the runner and compares `dist/_headers` with `public/_headers`. It has no Netlify, Render, or GitHub publishing step. The existing Netlify integration is managed separately from GitHub Actions. An ordinary push to a branch covered by that integration may still be eligible for a Netlify deploy. Phase commits carry `[skip netlify]`, and production deployment requires separate approval.
+
+After the first successful hosted CI run, a maintainer can require the verification check in the main-branch ruleset through a separately approved repository settings change. Dependabot reads `.github/dependabot.yml` from the default branch and opens reviewable update pull requests. The file does not configure automatic merges or deploys. [GitHub required status checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) · [Netlify deployment controls](https://docs.netlify.com/deploy/manage-deploys/manage-deploys-overview/)

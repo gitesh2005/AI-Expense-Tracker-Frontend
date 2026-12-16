@@ -190,3 +190,19 @@ Coverage includes keyboard category editing, confirmation cancellation and focus
 | Feature regressions | Expense create, list, category update, and deletion. Dashboard charts, exact monthly aggregation, archive creation and deletion, AI insight generation, receipt processing, export, and mobile controls. |
 
 The three workflows shared with Firefox cover registration and logout at 375 px, switching accounts while a receipt response is pending, and isolation of the AI cooldown. The production CSP tests in Chromium also verify that the archive confirmation can be opened and canceled with the keyboard. The suite uses synthetic accounts, controlled browser clocks and mocked API responses. No production write or authenticated live integration was performed. Firefox exited during the first sandboxed launch. All three targeted cases passed on retry with approved host permissions. Full Firefox, Safari, and testing on physical mobile devices remain outside this run. [Playwright network mocking](https://playwright.dev/docs/network)
+
+## Phase 15 — Frontend CI/CD security
+
+| Command or check | Result |
+| --- | --- |
+| GitHub baseline | The public repository API listed zero registered workflows and returned `protected: false` for `main`. No repository settings were changed. |
+| Actionlint 1.7.12 and YAML policy checks | Passed. Verified workflow event and token scope, disabled credential persistence, pinned actions, and the root npm and GitHub Actions Dependabot entries. |
+| Tool integrity | GitHub reported verified release commit signatures for both pinned actions. The Linux Gitleaks release archive matched the workflow SHA-256 and contained the expected binary. The local Actionlint download also matched its published SHA-256. |
+| `npm.cmd ci --offline --ignore-scripts --no-audit` | Passed after a clean installation of 210 locked packages from the local cache. |
+| `npm.cmd audit --audit-level=moderate` and production-only audit | Passed. Both reported zero vulnerabilities. |
+| `npm.cmd run lint` and `npm.cmd run build` | Passed. The public headers match the build output. The existing 641.05 kB bundle-size warning remains. |
+| `npm.cmd test -- --workers=2 --reporter=dot` | 98 executed, 98 passed, 0 failed, 0 skipped. |
+| `npm.cmd test -- --config=playwright.cross-browser.config.mjs --workers=1 --reporter=line` | Three executed, three passed, zero failed or skipped. |
+| Redacted Gitleaks history, staged and build checks | Passed with zero findings using the same default-rule configuration and suppression policy as the workflow. |
+
+The verification commands ran locally on Windows with Node 26.13.1. The workflow declares Node 24 on a GitHub-hosted Ubuntu runner. Its hosted execution and main-branch required check remain unverified until after the manual push and any separately approved settings change. The browser suites used mocked API responses and made no authenticated production requests. The workflow has no deployment step.
