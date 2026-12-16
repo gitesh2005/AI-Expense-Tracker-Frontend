@@ -161,3 +161,11 @@ The backend uses the description for manual expense categorization and aggregate
 | F-07 | Medium | Receipt extraction can create an inaccurate expense before editable review. | PARTIALLY FIXED | PARTIALLY FIXED | Explicit confirmation, stronger file checks and validated post-save review are verified. An editable pre-save preview still requires backend cooperation. |
 
 The browser uses a raster allowlist and closes the decoded bitmap. File checks are client-side defense in depth. Spring Boot source enforces authentication, upload size, nonempty files and declared MIME. The inspected receipt path forwards bytes to the provider without an independent signature or decoded-dimension check. Add and verify those server-side controls through separately approved backend work. [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
+
+## Phase 10 — Content Security Policy and browser headers
+
+| Finding ID | Severity | Vulnerability | Previous Status | Current Status | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| F-08 | Medium | The public HTML response lacked CSP, frame protection, no-sniff, referrer and permissions policies. | Open | PARTIALLY FIXED | `public/_headers` is published in the Vite output and its security policy is exercised against the built app. The observed production deploy still lacks the new headers. Production verification requires an approved deployment. |
+
+Netlify already redirected HTTP to HTTPS and served HSTS on the HTTPS document. The new configuration preserves revalidation for the public HTML shell and limits the app to its local assets and the approved Render API. See [deployment security](DEPLOYMENT_SECURITY.md) for the rollout and rollback.

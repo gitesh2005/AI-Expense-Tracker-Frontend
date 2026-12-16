@@ -119,3 +119,15 @@ Browser tests verified receipt opt-in and cancellation, single submission, valid
 | Staged diff and targeted secret scan | Passed. Staged files and production assets matched no targeted credential signatures. |
 
 The browser suite exercised real PNG, JPEG and WebP decoding and mocked the API. Negative cases covered an empty file, oversized request, MIME and extension checks, mislabeled SVG text, a truncated PNG, oversized edges and pixel count, multiple files, and a decode that completed after sign-out. The earlier receipt tests still cover cancel, single submission, safe errors and response review. The initial run was stopped after the stricter decoder exposed an invalid legacy PNG fixture. It was replaced with a valid synthetic PNG before the clean rerun. No production upload or write occurred. Other browser engines and server-side receipt controls still require verification.
+
+## Phase 10 — Content Security Policy and browser headers
+
+| Command or check | Result |
+| --- | --- |
+| `npm.cmd test -- --workers=4 --reporter=dot` | 88 executed, 88 passed, 0 failed, 0 skipped. Four new built-app cases and 84 earlier regressions. |
+| `npm.cmd run lint` | Passed, exit 0. |
+| `npm.cmd run build` | Passed, exit 0. The 639.42 kB JavaScript bundle retained the existing size warning. `dist/_headers` matched `public/_headers` byte for byte. The output contained no source maps. |
+| Read-only production baseline | Netlify returned 301 from HTTP to HTTPS and 200 for the HTTPS HTML with HSTS and shell revalidation. The new headers were absent in the existing production deployment. The weak ETag matched the previous check. The Phase 8 checkpoint and Phase 9 commit had zero GitHub deployment records. |
+| Staged diff and targeted secret scan | Passed. Checked staged files and built assets for common credential signatures. |
+
+The local production build passed sign-in, ledger and charts, archives, AI insights, receipt upload, and Excel export with report-only and enforced CSP. The tests mocked the authorized Render API. Chromium blocked inline scripts, an unrelated connection attempt, and page framing. The browser policy allowed the app's microphone and disabled the camera. Actual speech recognition with microphone permission is pending. The initial four-test run exposed that Vite preview sets its own Cache-Control header. The test now checks the Netlify cache rules in the packaged artifact and exercises the other response headers in Chromium. Live Netlify rule processing, authenticated backend integration, and cross-browser behavior remain pending.

@@ -44,6 +44,10 @@ Render insights and extracted fields as escaped text. Show a local message for k
 - Keep passwords, tokens and financial records out of routes, query parameters, console output, analytics, persistent browser storage and shared test fixtures. Use mock credentials in tests.
 - Treat all client-side build variables as public. Keep signing keys, database credentials and AI provider keys in backend secret storage.
 
+## Hosting security
+
+Netlify response policies are versioned in public/_headers. The production build uses same-origin scripts and styles and connects to the approved Render backend. See [deployment security](DEPLOYMENT_SECURITY.md) for verification and rollback.
+
 ## Reporting a vulnerability
 
 Report security issues privately to the repository maintainer. Use GitHub's private vulnerability reporting feature if enabled. Provide affected versions and impact, and remove credentials, private records and tokens from supporting material.
