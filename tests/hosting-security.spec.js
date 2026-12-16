@@ -1,7 +1,8 @@
 import { Buffer } from 'node:buffer';
 import { expect, test } from '@playwright/test';
 import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import process from 'node:process';
 import { build, preview } from 'vite';
 import { mockToken } from './session-fixtures.js';
 
@@ -22,15 +23,28 @@ function parseHeaders(file) {
 }
 
 test.beforeAll(async () => {
-  const outputRoot = test.info().project.outputDir;
-  await mkdir(outputRoot, { recursive: true });
-  const outDir = await mkdtemp(join(outputRoot, 'hosting-build-'));
+  const useReleaseArtifact = process.env.PLAYWRIGHT_USE_DIST === '1';
+  let outDir = resolve('dist');
+  if (!useReleaseArtifact) {
+    const outputRoot = test.info().project.outputDir;
+    await mkdir(outputRoot, { recursive: true });
+    outDir = await mkdtemp(join(outputRoot, 'hosting-build-'));
+  }
   const config = {
     build: { outDir },
     define: { 'import.meta.env.VITE_API_BASE_URL': JSON.stringify(apiOrigin + '/api') },
     logLevel: 'silent',
   };
-  await build(config);
+  if (!useReleaseArtifact) {
+    const previousMode = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      await build(config);
+    } finally {
+      if (previousMode === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previousMode;
+    }
+  }
   rules = parseHeaders(await readFile(join(outDir, '_headers'), 'utf8'));
   server = await preview({
     ...config,
@@ -39,6 +53,10 @@ test.beforeAll(async () => {
       configurePreviewServer({ middlewares }) {
         middlewares.use((request, response, next) => {
           const path = request.url.split('?')[0];
+          if (path === '/api' || path.startsWith('/api/')) {
+            response.writeHead(404).end('Release tests mock the approved backend origin.');
+            return;
+          }
           for (const [key, value] of Object.entries({ ...rules.get('/*'), ...rules.get(path) })) {
             response.setHeader(key, value);
           }

@@ -206,3 +206,29 @@ The three workflows shared with Firefox cover registration and logout at 375 px,
 | Redacted Gitleaks history, staged and build checks | Passed with zero findings using the same default-rule configuration and suppression policy as the workflow. |
 
 The verification commands ran locally on Windows with Node 26.13.1. The workflow declares Node 24 on a GitHub-hosted Ubuntu runner. Its hosted execution and main-branch required check remain unverified until after the manual push and any separately approved settings change. The browser suites used mocked API responses and made no authenticated production requests. The workflow has no deployment step.
+
+## Phase 16 — Production build verification
+
+| Command or check | Result |
+| --- | --- |
+| GitHub Actions | [Run 49727711154](https://github.com/gitesh2005/AI-Expense-Tracker-Frontend/actions/runs/49727711154) succeeded for Phase 15. Every reported step in Verify frontend passed. |
+| `npm.cmd ci --offline --ignore-scripts --no-audit` | Passed from the reviewed lockfile. Restored 210 packages on Windows with Node 26.13.1 and npm 12.2.2. |
+| Lint and two consecutive production builds | Passed with the canonical public Render URL configured. Both builds produced the same six files byte for byte. Vite retained its existing 500 kB chunk warning. |
+| `PLAYWRIGHT_USE_DIST=1` and `npm.cmd test -- --workers=4 --reporter=dot` | 98 executed, 98 passed, 0 failed, 0 skipped. The built-app integration tests served the exact `dist` output with report-only and enforced CSP. |
+| Default hosting fixture smoke test | Four executed, four passed, zero failed or skipped. The self-contained fixture builds with production mode enabled. |
+| Focused Firefox suite | Three executed, three passed, zero failed or skipped. The browser used approved host permissions on this Windows machine. |
+| Full and production-only npm audits | Both reported zero vulnerabilities. |
+| Artifact inspection and redacted scans | Approved Render endpoint only in the application API client. Same-origin script and stylesheet, exact packaged header rules, no generated source maps, and no matching credential signatures. Gitleaks found zero matches in history, staged files and the candidate. |
+| Read-only live Render | The initial requests timed out. On retry health returned 200, all 12 expected CORS preflights returned 200 for the Netlify origin, and an unrelated origin received 403 without an allow-origin header. Ledger, archives and export GETs without credentials returned 401 and `Cache-Control: no-store`. |
+| Live Netlify baseline | HTTP redirected to HTTPS. The public HTML, JS and CSS returned 200 with expected content types, HSTS and revalidation. The root ETag matched the baseline. The deployed HTML lacks the candidate's CSP and related headers. GitHub listed zero deployments for Phase 15. Private Netlify history was unavailable. |
+
+The first artifact comparison found that the independently built Playwright fixture emitted a different JavaScript bundle. The release test mode now serves the prebuilt candidate directly, and the default test fixture explicitly builds in production mode. The compiled candidate weighs 641.10 kB before gzip and 196.10 kB after gzip.
+
+| Candidate file | SHA-256 |
+| --- | --- |
+| `index.html` | `46d5204a39462fd8a31f342f4f1da6c8ba572f918d86d153e6abcfabdc6813f5` |
+| `assets/index-B_T7KoHj.js` | `a304c8292afca005003e0472e7368d82a90174fc78bd1589e35f917a7041cf09` |
+| `assets/index-2aV2uI2t.css` | `85be7025dd2451321cbfac9c716e6fe604625bc08430f0c9b5999dcabd96c578` |
+| `_headers` | `d56cc7931f48faef71c0f5d4d135136cae0a67dc2bee80f551deb985ca60a9ea` |
+
+The end-to-end browser tests used mocked HTTP responses. Live checks sent no credentials and performed no writes. Authenticated release-candidate integration, live authenticated response headers and hosted enforcement of the new policy still require verification. The checks performed locally and on the pre-candidate hosted CI run do not substitute for that release gate.

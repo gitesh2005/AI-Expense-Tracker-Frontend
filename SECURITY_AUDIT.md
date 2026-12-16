@@ -224,3 +224,30 @@ The built-app policy tests exercise keyboard cancellation of the bulk archive co
 | F-12 | Low | The frontend lacked a versioned CI security gate. | PARTIALLY FIXED | PARTIALLY FIXED | The new workflow defines lockfile installation, lint, browser tests, build, and secret and dependency scanning under read-only permissions. Workflow lint and local equivalents passed. A hosted run and required check configuration are pending. |
 
 `.github/workflows/frontend-ci.yml` pins both official actions to verified full commit hashes and verifies the Linux Gitleaks archive by SHA-256 before extraction. Pull requests use the normal `pull_request` event. The workflow has no cloud environment, write token permission, production credential, or publishing step. Dependabot is configured for weekly npm and GitHub Actions pull requests once the file is on the default branch. [GitHub Actions secure use](https://docs.github.com/en/actions/reference/security/secure-use) · [Dependabot version updates](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/configure-version-updates)
+
+## Phase 16 — Final findings and release gates
+
+| Finding ID | Severity | Vulnerability or risk | Previous Status | Current Status | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| F-01 | High | Account state could diverge across tabs. | Open | FIXED AND VERIFIED | Phase 4 verified tab isolation and copied-session sign-out. |
+| F-02 | High | Pending requests could outlive their session and change newer state. | Open | FIXED AND VERIFIED | Phases 4 and 14 verified cancellation and isolation across sign-out, history restoration, and account switching. |
+| F-03 | Medium | Persistent bearer storage and weak session restoration. | Open | FIXED AND VERIFIED | Moved the access token to tab storage and verified invalid and expired token handling. Same-origin script access remains a bearer-storage trade-off. |
+| F-04 | Medium | Missing API destination, timeout, and safe error controls. | Open | FIXED AND VERIFIED | Origin and header checks, typed errors, deadlines and retry handling passed browser tests. |
+| F-05 | Medium | Unvalidated data reached rendering and aggregation. | Open | FIXED AND VERIFIED | Response validators and escaped rendering passed malformed-data and text safety tests. |
+| F-06 | Medium | Incomplete financial validation and write guards. | Open | FIXED AND VERIFIED | Boundary, duplicate submission, failure and confirmation tests passed. |
+| F-07 | Medium | Receipt endpoint creates an expense before editable review. | Open | PARTIALLY FIXED | Frontend validates the file, asks for confirmation and validates saved details. Editable pre-save extraction and server-side file checks require backend work. |
+| F-08 | Medium | Live HTML lacked CSP and related browser headers. | Open | PARTIALLY FIXED | The packaged rules work in the exact candidate tested in Chromium. The live production HTML still lacks the policy. |
+| F-09 | Low | Private environment files could be accidentally tracked. | Open | FIXED AND VERIFIED | Git ignore regression passed. The tracked example holds public settings. |
+| F-10 | Critical advisory | Multiple dependencies had known security advisories. | Open | FIXED AND VERIFIED | Compatible versions were locked and both final npm audits reported zero findings. |
+| F-11 | Medium | Archive wording hid the scope of account-wide deletion. | Open | FIXED AND VERIFIED | The UI and confirmation now disclose all-month scope, verified on mobile-width Chromium. |
+| F-12 | Low | Missing automated frontend checks and CI enforcement. | Open | PARTIALLY FIXED | Local checks and the first hosted CI run passed. GitHub reported `main` unprotected, so requiring the check remains a repository setting. |
+| F-13 | Medium | Default browser cache and referrer handling. | Open | FIXED AND VERIFIED | Cache bypass and no-referrer behavior passed in-browser. Authenticated response cache policy remains separate. |
+| F-14 | Low | Recognizable AI diagnostics and stale suggestions in the UI. | Open | FIXED AND VERIFIED | Tests verified local messages and rejection of stale responses. Backend filtering remains responsible for arbitrary provider diagnostics. |
+| F-15 | Medium | Incomplete receipt format and dimension validation. | Open | FIXED AND VERIFIED | Actual PNG, JPEG and WebP decoding and invalid input cases passed. The finding applies to browser controls. |
+| F-16 | Medium potential risk | Broad Vite prefix could expose unrelated environment settings. | Open | FIXED AND VERIFIED | Explicit public allowlist and build probes passed. |
+| R-01 | Unconfirmed | Executable XSS sink in audited rendering paths. | Unconfirmed | NOT APPLICABLE | No executable sink was confirmed in the inspected paths. Literal rendering and CSP regression tests passed. |
+| R-02 | Unconfirmed | Browser or intermediary retention of sensitive records. | Unconfirmed | PARTIALLY FIXED | Browser sign-out, history and cache behavior passed local tests. Live 401 responses included `no-store`. Verify authenticated success responses and shared caches. |
+| R-03 | Unconfirmed | AI receipt and speech provider processing or retention. | Unconfirmed | PARTIALLY FIXED | The app displays disclosures and gates receipt transfer on confirmation. Provider retention and live microphone behavior remain unverified. |
+| R-04 | Unconfirmed | Environment differences in API contract and CORS. | Unconfirmed | PARTIALLY FIXED | Public CORS and credential-free rejection were verified against Render. Authenticated integration and rate-limit response headers still need verification. |
+
+The release candidate uses the existing Render bearer contract. Public probes verified preflight, reachability, and credential-free rejection. Testing a backend-issued session still requires a designated account and approved scope. That verification is mandatory before the production merge. See [deployment checklist](DEPLOYMENT_SECURITY.md) and [test evidence](SECURITY_TEST_REPORT.md).

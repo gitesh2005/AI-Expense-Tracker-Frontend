@@ -31,3 +31,25 @@ With deployment approval, publish the last verified Netlify deploy through the s
 `Frontend CI / Verify frontend` checks the frontend on pushes and pull requests for the main and security branches. It builds an artifact locally on the runner and compares `dist/_headers` with `public/_headers`. It has no Netlify, Render, or GitHub publishing step. The existing Netlify integration is managed separately from GitHub Actions. An ordinary push to a branch covered by that integration may still be eligible for a Netlify deploy. Phase commits carry `[skip netlify]`, and production deployment requires separate approval.
 
 After the first successful hosted CI run, a maintainer can require the verification check in the main-branch ruleset through a separately approved repository settings change. Dependabot reads `.github/dependabot.yml` from the default branch and opens reviewable update pull requests. The file does not configure automatic merges or deploys. [GitHub required status checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) · [Netlify deployment controls](https://docs.netlify.com/deploy/manage-deploys/manage-deploys-overview/)
+
+## Phase 16 release checklist
+
+The candidate build and public compatibility checks passed. Production merge remains blocked until the candidate passes authenticated live integration using an explicitly authorized existing test account and an approved frontend origin.
+
+1. Verify the exact security-branch commit and its successful GitHub Actions run. Keep a record of the last known-good Netlify deploy and confirm the site's publish directory is `dist`. Require the CI status check through an approved GitHub ruleset or branch protection change if this check must gate merges.
+2. Build with the lockfile and the explicitly configured public Render URL. In PowerShell, run the following from the frontend checkout to verify the artifact the browser will load.
+
+   ```powershell
+   $env:VITE_API_BASE_URL = 'https://ai-expense-tracker-ow9p.onrender.com/api'
+   npm.cmd ci --ignore-scripts
+   npm.cmd run build
+   $env:PLAYWRIGHT_USE_DIST = '1'
+   npm.cmd test
+   Remove-Item Env:PLAYWRIGHT_USE_DIST
+   ```
+
+3. With an approved candidate origin, have the test-account owner sign in through the UI. Verify the server-issued session opens only the authorized ledger, archives and other approved read flows. Confirm authenticated CORS and `Cache-Control: no-store`. Record status and header evidence with private data and credentials excluded. Any live account creation or mutation requires explicit scope approval.
+4. Obtain separate approval for any Netlify preview, final merge and production publish. Confirm in advance whether a merge to `main` triggers Netlify publishing. Use the approved release plan to control that trigger.
+5. After an approved publish, compare the deploy identifier, HTTPS redirect and headers with the checklist above. Smoke-test login, dashboard, chart, receipt picker, archive confirmation and export. Exercise voice recognition only with permitted microphone access. Follow the existing rollback procedure if a core flow or security header fails, then verify the previous deploy again.
+
+GitHub and public Netlify checks found no public evidence of production publication after the Phase 15 push. The candidate header rules are packaged locally. Netlify settings and private deployment history were unavailable.
