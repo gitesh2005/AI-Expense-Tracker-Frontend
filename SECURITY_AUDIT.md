@@ -199,3 +199,12 @@ The audit found no confirmed private credentials in the accessible frontend Git 
 The update retained the existing direct dependency major versions. The lockfile resolves all dependencies through HTTPS on the public npm registry with integrity hashes. It preserves the optional Linux native bundles needed by the build toolchain. Only the existing optional macOS `fsevents` package has an install script marked in the lockfile. No package registry override or dependency override was added to the project.
 
 React, Axios, Recharts and the UI resources are bundled by Vite. The inspected frontend uses a same-origin favicon and system fonts. It has no externally hosted script, stylesheet, font, Markdown renderer, or analytics SDK. Subresource Integrity for third-party CDN assets is not applicable to the inspected resource set. CI-based dependency checks are scheduled for Phase 15.
+
+## Phase 13 — UI security and user experience
+
+| Finding ID | Severity | Vulnerability | Previous Status | Current Status | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| F-06 | Medium | Single-expense deletion was immediate, and registration omitted some frontend bounds from the API contract. | PARTIALLY FIXED | FIXED AND VERIFIED | `src/App.jsx` now requires confirmation and checks the registration email and password bounds. Tests cover cancellation, focus, duplicate confirmation, safe rejection, and expiry with a dialog open. Earlier phases verified financial bounds and mutation serialization. |
+| F-11 | Medium | Archive wording implied a month-only operation, although the endpoint clears every expense owned by the user. | Open | FIXED AND VERIFIED | The button and dialog disclose all-month scope and explain that the saved summary cannot restore individual entries. Mobile Chromium verified the disclosure and cancellation. The API contract remains unchanged. |
+
+The modal uses a native dialog with Cancel as the initial focus and supports Escape. Success feedback follows a confirmed response and refresh. Failed writes preserve visible account data and display a local message. Passwords are masked initially and remasked after submission, mode change, or when the document becomes hidden. [WAI-ARIA alert dialog guidance](https://www.w3.org/WAI/ARIA/apg/patterns/alertdialog/)

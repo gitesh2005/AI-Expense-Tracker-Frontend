@@ -138,12 +138,17 @@ test('expires the open dashboard without making a new request', async ({ page, b
   await page.clock.install({ time: now });
   const { calls } = await mockSessionApi(page, baseURL, {
     'POST /api/auth/login': { json: { token, user: { email } } },
+    'GET /api/expenses': { json: [{ id: 'expiry-test', description: 'Private draft deletion', amount: 1, category: 'Food' }] },
   });
   await openDashboard(page);
   const before = calls.length;
+  await page.getByRole('button', { name: 'Delete expense' }).click();
+  await expect(page.getByRole('alertdialog')).toContainText('Private draft deletion');
 
   await page.clock.fastForward(31_000);
   await expect(page.getByText('Your session expired. Please sign in again.')).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(page.getByText('Private draft deletion')).toHaveCount(0);
   expect(await readTokenStorage(page)).toEqual({ persistent: null, tab: null });
   expect(calls).toHaveLength(before);
 });
@@ -452,4 +457,49 @@ test('cancels a pending sign-in when the document is saved for browser history',
   await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
   expect((await readTokenStorage(page)).tab).toBeNull();
   expect(calls.map(({ path }) => path)).toEqual(['/api/auth/login']);
+});
+
+test('masks the password by default and remasks it on visibility and mode changes', async ({ page, baseURL }) => {
+  const { calls } = await mockSessionApi(page, baseURL);
+  await page.goto('/');
+  const password = page.getByLabel('Password', { exact: true });
+  await expect(password).toHaveAttribute('type', 'password');
+  await password.fill('mock-visible-password');
+  await page.getByRole('button', { name: 'Show password' }).press('Enter');
+  await expect(password).toHaveAttribute('type', 'text');
+  await page.getByRole('button', { name: 'Hide password' }).press('Enter');
+  await expect(password).toHaveAttribute('type', 'password');
+  await page.getByRole('button', { name: 'Show password' }).click();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;
+  });
+  await expect(password).toHaveAttribute('type', 'password');
+  await page.getByRole('button', { name: 'Show password' }).click();
+  await page.getByRole('button', { name: 'Create one' }).click();
+  await expect(password).toHaveAttribute('type', 'password');
+  await expect(password).toHaveValue('');
+  expect(calls).toEqual([]);
+});
+
+test('rejects oversized registration fields without truncating the password or sending a request', async ({ page, baseURL }) => {
+  const { calls } = await mockSessionApi(page, baseURL);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Create one' }).click();
+  const address = page.getByLabel('Email address');
+  const password = page.getByLabel('Password', { exact: true });
+  const register = page.getByRole('button', { name: 'Create account', exact: true });
+  const oversizedPassword = 'p'.repeat(73);
+  await address.fill('a'.repeat(260) + '@example.com');
+  await password.fill(oversizedPassword);
+  await register.click();
+  await expect(page.getByRole('alert')).toContainText('at most 254 characters');
+  await address.fill(email);
+  await page.getByRole('button', { name: 'Show password' }).click();
+  await register.click();
+  await expect(page.getByRole('alert')).toContainText('between 8 and 72 characters');
+  await expect(password).toHaveValue(oversizedPassword);
+  await expect(password).toHaveAttribute('type', 'password');
+  expect(calls).toEqual([]);
 });

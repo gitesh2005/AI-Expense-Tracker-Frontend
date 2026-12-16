@@ -126,7 +126,7 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .exp-left { min-width: 0; }
 .exp-desc { display: block; font-size: .86rem; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .expense-meta { gap: 9px; margin-top: 7px; }
-.exp-category { border-radius: 5px; color: #fff; cursor: pointer; font-size: .59rem; letter-spacing: .02em; padding: 3px 6px; text-transform: uppercase; }
+.exp-category { border: 0; border-radius: 5px; color: #fff; cursor: pointer; font-size: .59rem; letter-spacing: .02em; padding: 3px 6px; text-transform: uppercase; }
 .exp-category:hover { filter: brightness(.93); }
 .expense-meta time { color: var(--muted); font-size: .68rem; }
 .cat-food { background: #42ad7e; } .cat-travel { background: #6b92df; } .cat-shopping { background: #de9a3c; } .cat-bills { background: #d86c89; } .cat-entertainment { background: #936bd0; } .cat-health { background: #47aebe; } .cat-other { background: #9a7b69; }
@@ -163,7 +163,8 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .auth-form { display: grid; gap: 8px; margin-top: 27px; }
 .auth-form label { color: var(--ink); font-size: .73rem; font-weight: 700; }
 .label-row { justify-content: space-between; margin-top: 8px; }
-.label-row span { color: var(--muted); font-size: .65rem; }
+.password-visibility { background: transparent; border: 0; color: var(--green-dark); font-size: .73rem; font-weight: 700; padding: 4px 0 4px 8px; }
+.password-hint { color: var(--muted); font-size: .73rem; margin: 0; }
 .auth-form input { background: #fbfdfc; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); outline: 0; padding: 12px 13px; }
 .auth-form input:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(21, 155, 105, .1); }
 .auth-submit { justify-content: space-between; margin-top: 12px; padding: 0 16px; width: 100%; }
@@ -175,6 +176,14 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .notice-box p { margin: 5px 0; overflow-wrap: anywhere; }
 .notice-box strong { overflow-wrap: anywhere; }
 .notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.mutation-notice { margin: 0 0 18px; }
+.confirm-dialog { border: 1px solid var(--line); border-radius: 16px; color: var(--ink); max-width: min(440px, calc(100% - 32px)); padding: 22px; width: 100%; }
+.confirm-dialog::backdrop { background: rgba(23, 33, 38, .48); }
+.confirm-dialog h2 { font-size: 1.05rem; margin: 0 0 10px; }
+.confirm-dialog p { font-size: .85rem; line-height: 1.5; margin: 0 0 16px; overflow-wrap: anywhere; }
+.confirm-dialog .notice-actions { justify-content: flex-end; }
+.confirm-dialog .confirm-action-button { width: auto; }
+.confirm-dialog button:focus-visible, .password-visibility:focus-visible, .exp-category:focus-visible { outline: 2px solid var(--green-dark); outline-offset: 2px; }
 .session-check-page { background: #f7faf8; display: grid; min-height: 100vh; padding: 24px; place-items: center; }
 .session-check-page .ghost-button { margin-top: 12px; }
 

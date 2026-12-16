@@ -158,3 +158,14 @@ The regression test verifies that Vite includes the approved public URL and excl
 | Staged and production secret checks | Gitleaks found zero matches. The built bundle retained the approved Render URL and contained no matching private credentials. |
 
 All 236 package entries in the final lockfile record HTTPS npm registry URLs and integrity metadata. Optional native dependencies for Linux remain in the lockfile. This phase verified the Windows build and local browser behavior. Netlify's build environment and authenticated live API integration remain release verification items. Registry audits report known advisories at the time of the check. See [npm audit guidance](https://docs.npmjs.com/cli/v11/commands/npm-audit/).
+
+## Phase 13 — UI security and user experience
+
+| Command or check | Result |
+| --- | --- |
+| `npm.cmd test -- --workers=4 --reporter=dot` | 95 executed, 95 passed, 0 failed, 0 skipped. Five new cases and updates to the endpoint and session-expiry regressions. |
+| `npm.cmd run lint` | Passed. |
+| `npm.cmd run build` | Passed. Vite built 651 modules. The 641.05 kB JavaScript bundle retained the existing chunk-size warning. The packaged Netlify header rules match the source. |
+| Staged and production secret checks | Gitleaks found zero matches. The built bundle retained the approved Render endpoint. |
+
+Coverage includes keyboard category editing, confirmation cancellation and focus, account-wide archive disclosure at 360 px, duplicate delete clicks, a delayed rate-limited deletion, safe error dismissal, session expiry with a confirmation open, password masking, and registration length bounds without truncation. The suite mocked the API. No production writes occurred. Authenticated live integration and cross-browser checks remain release verification items.

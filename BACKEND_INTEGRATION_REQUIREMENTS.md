@@ -38,6 +38,10 @@ Expense and archive lists accept up to 1000 rows, the backend's default page siz
 
 The dashboard serializes writes within a session and preserves the last validated data if a refresh fails. A confirmed write followed by a failed refresh is reported as a saved change. An ambiguous network or timeout failure prompts the user to check the ledger before retrying. Cross-tab and server-side idempotency would require a documented backend contract.
 
+## Destructive action scope
+
+The bulk archive operation uses `DELETE /api/expenses`. It stores a totals and category summary labeled with the server's current month and deletes all expenses for the signed-in user, regardless of expense date. The summary does not retain individual rows. Month-limited archiving or restoration of individual expenses requires backend support. The browser requires confirmation before bulk archiving or deleting an expense or archive.
+
 ## Financial field validation
 
 Manual expense creation sends a trimmed description of at most 200 characters and a positive JSON number from ₹0.01 through ₹9,999,999,999.99, with at most two fractional digits. The frontend accepts a decimal point and omits group separators, signs and exponents in manual entry. The form leaves `expenseDate` unset so the backend assigns its date. When received, a calendar date must match the ISO date shape. Category updates use the existing seven values from the backend allowlist. The current UI has no user-controlled search, filter, pagination, or currency parameters.

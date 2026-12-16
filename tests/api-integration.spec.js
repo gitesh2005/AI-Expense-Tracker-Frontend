@@ -266,19 +266,21 @@ test('retains the category, expense deletion, bulk archive, and archive deletion
   });
   await openDashboard(page);
   const first = page.getByRole('listitem').filter({ hasText: expense.description });
-  await first.getByText('Food · edit').click();
-  await first.getByRole('combobox').selectOption('Travel');
+  await first.getByRole('button', { name: 'Food · edit' }).press('Enter');
+  await first.getByRole('combobox', { name: 'Expense category' }).selectOption('Travel');
   await expect(first.getByText('Travel · edit')).toBeVisible();
 
   const second = page.getByRole('listitem').filter({ hasText: 'Mock second expense' });
-  await second.getByTitle('Delete expense').click();
+  await second.getByRole('button', { name: 'Delete expense' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete expense' }).click();
   await expect(second).toHaveCount(0);
-  page.once('dialog', (dialog) => dialog.accept());
-  await page.getByRole('button', { name: 'Archive & clear current month' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Expense deleted.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Archive & clear all expenses' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Archive and clear all', exact: true }).click();
   await expect(page.locator('.archive-card').getByText(archive.monthLabel)).toBeVisible();
   await expect(first).toHaveCount(0);
-  page.once('dialog', (dialog) => dialog.accept());
-  await page.getByTitle('Delete this record').click();
+  await page.getByRole('button', { name: 'Delete archive' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete archive' }).click();
   await expect(page.locator('.archive-card')).toHaveCount(0);
   expect(calls.filter((call) => /^(?:PUT|DELETE) /.test(call))).toEqual([
     'PUT /api/expenses/expense-one/category',
@@ -419,4 +421,75 @@ test('formats large paise totals exactly and handles rounding on both sides of z
   expect(averagePaise(5n, 2)).toBe(3n);
   expect(averagePaise(-5n, 2)).toBe(-3n);
   expect(averagePaise(0n, 0)).toBe(0n);
+});
+
+test('puts keyboard focus on Cancel and dismisses an expense confirmation without a write', async ({ page, baseURL }) => {
+  const description = '<b data-confirm-probe>Mock expense</b>';
+  const calls = await mockApi(page, baseURL, { 'GET /api/expenses': { json: [{ ...expense, description }] } });
+  await openDashboard(page);
+  const trigger = page.getByRole('button', { name: 'Delete expense' });
+  await trigger.press('Enter');
+  const dialog = page.getByRole('alertdialog', { name: 'Delete expense?' });
+  const cancel = dialog.getByRole('button', { name: 'Cancel' });
+  await expect(cancel).toBeFocused();
+  await expect(dialog).toHaveAccessibleDescription(/Mock expense/);
+  await expect(dialog).toContainText(description);
+  await expect(page.locator('[data-confirm-probe]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(page.locator('.exp-desc')).toHaveText(description);
+  expect(calls.some((call) => call.startsWith('DELETE'))).toBe(false);
+});
+
+test('discloses the account-wide archive scope and supports canceling at mobile width', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const calls = await mockApi(page, baseURL, { 'GET /api/expenses/archives': { json: [archive] } });
+  await openDashboard(page);
+  await page.getByRole('button', { name: 'Archive & clear all expenses' }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Archive and clear all expenses?' });
+  await expect(dialog).toHaveAccessibleDescription(/across all months/);
+  await expect(dialog).toContainText('Individual expenses cannot be restored');
+  const bounds = await dialog.boundingBox();
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(360);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Delete archive' }).click();
+  await expect(page.getByRole('alertdialog', { name: 'Delete archive?' })).toHaveAccessibleDescription(/March 2026/);
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByText(archive.monthLabel)).toBeVisible();
+  await expect(page.locator('.exp-desc')).toHaveText(expense.description);
+  expect(calls.some((call) => call.startsWith('DELETE'))).toBe(false);
+});
+
+test('sends one confirmed deletion while pending and shows a safe rejection without claiming success', async ({ page, baseURL }) => {
+  let release;
+  const pending = new Promise((resolve) => { release = resolve; });
+  const calls = await mockApi(page, baseURL, {
+    'DELETE /api/expenses/expense-one': async (route) => {
+      await pending;
+      await route.fulfill({ status: 429, headers: { 'retry-after': '20' }, json: { message: internalMessage } });
+    },
+  });
+  await openDashboard(page);
+  const trigger = page.getByRole('button', { name: 'Delete expense' });
+  await trigger.click();
+  const confirm = page.getByRole('alertdialog').getByRole('button', { name: 'Delete expense' });
+  const request = page.waitForRequest((item) => item.method() === 'DELETE');
+  try {
+    await confirm.evaluate((button) => { button.click(); button.click(); });
+    await request;
+    await expect(trigger).toBeDisabled();
+    await expect(page.locator('.exp-desc')).toBeVisible();
+    await expect(page.getByText('Expense deleted.', { exact: true })).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('alert')).toContainText('Too many requests.');
+  await expect(page.getByRole('alert')).toContainText('Try again in about');
+  await expect(page.getByText(internalMessage, { exact: false })).toHaveCount(0);
+  await expect(page.locator('.exp-desc')).toHaveText(expense.description);
+  expect(calls.filter((call) => call.startsWith('DELETE'))).toHaveLength(1);
+  await page.getByRole('button', { name: 'Dismiss error' }).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });

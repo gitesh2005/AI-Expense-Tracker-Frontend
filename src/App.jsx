@@ -80,19 +80,71 @@ function monthLabel(date, short = false) {
   }).format(date);
 }
 
+function ConfirmDestructiveAction({ action, onCancel, onConfirm }) {
+  const dialogRef = useRef(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog.showModal();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, []);
+
+  const cancel = () => {
+    dialogRef.current.close();
+    onCancel();
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="confirm-dialog"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="confirm-action-title"
+      aria-describedby="confirm-action-description"
+      onCancel={(event) => {
+        event.preventDefault();
+        cancel();
+      }}
+    >
+      <h2 id="confirm-action-title">{action.title}</h2>
+      <p id="confirm-action-description">{action.description}</p>
+      <div className="notice-actions">
+        <button type="button" className="ghost-button" autoFocus onClick={cancel}>Cancel</button>
+        <button type="button" className="clear-btn confirm-action-button" onClick={() => {
+          dialogRef.current.close();
+          onConfirm(action);
+        }}>{action.confirmLabel}</button>
+      </div>
+    </dialog>
+  );
+}
+
 function AuthScreen({ onAuthenticated, notice }) {
   const [mode, setMode] = useState('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const pendingRequest = useRef(null);
 
   useEffect(() => {
     const cancelPending = () => pendingRequest.current?.abort();
-    window.addEventListener('pagehide', cancelPending);
+    const concealPassword = () => {
+      if (document.hidden) setPasswordVisible(false);
+    };
+    const handlePageHide = () => {
+      setPasswordVisible(false);
+      cancelPending();
+    };
+    document.addEventListener('visibilitychange', concealPassword);
+    window.addEventListener('pagehide', handlePageHide);
     return () => {
-      window.removeEventListener('pagehide', cancelPending);
+      document.removeEventListener('visibilitychange', concealPassword);
+      window.removeEventListener('pagehide', handlePageHide);
       cancelPending();
     };
   }, []);
@@ -105,14 +157,19 @@ function AuthScreen({ onAuthenticated, notice }) {
       return;
     }
     const normalizedEmail = email.trim();
+    setPasswordVisible(false);
 
-    if (!normalizedEmail || !password) {
+    if (!normalizedEmail || !password.trim()) {
       setError('Enter your email and password to continue.');
       return;
     }
 
-    if (isRegistering && password.length < 8) {
-      setError('Your password must be at least 8 characters.');
+    if (isRegistering && normalizedEmail.length > 254) {
+      setError('Use an email address of at most 254 characters.');
+      return;
+    }
+    if (isRegistering && (password.length < 8 || password.length > 72)) {
+      setError('Use a password between 8 and 72 characters.');
       return;
     }
 
@@ -152,6 +209,7 @@ function AuthScreen({ onAuthenticated, notice }) {
     setMode(nextMode);
     setError('');
     setPassword('');
+    setPasswordVisible(false);
   };
 
   return (
@@ -194,18 +252,26 @@ function AuthScreen({ onAuthenticated, notice }) {
 
           <div className="label-row">
             <label htmlFor="auth-password">Password</label>
-            {isRegistering && <span>8+ characters</span>}
+            <button
+              type="button"
+              className="password-visibility"
+              aria-controls="auth-password"
+              disabled={submitting}
+              onClick={() => setPasswordVisible((visible) => !visible)}
+            >{passwordVisible ? 'Hide password' : 'Show password'}</button>
           </div>
           <input
             id="auth-password"
-            type="password"
+            type={passwordVisible ? 'text' : 'password'}
             autoComplete={isRegistering ? 'new-password' : 'current-password'}
             placeholder="Enter your password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             minLength={isRegistering ? 8 : undefined}
+            aria-describedby={isRegistering ? 'password-hint' : undefined}
             required
           />
+          {isRegistering && <p id="password-hint" className="password-hint">8 to 72 characters</p>}
 
           <button className="primary-button auth-submit" type="submit" disabled={submitting}>
             {submitting ? 'Connecting…' : isRegistering ? 'Create account' : 'Sign in'}
@@ -370,6 +436,8 @@ function Dashboard({ session, initialExpenses }) {
   const [checkingReceipt, setCheckingReceipt] = useState(false);
   const [receiptReview, setReceiptReview] = useState(null);
   const [editingCategoryId, setEditingCategoryId] = useState(null);
+  const [destructiveAction, setDestructiveAction] = useState(null);
+  const [mutationNotice, setMutationNotice] = useState('');
   const descriptionInput = useRef(null);
   const recognitionRef = useRef(null);
   const capturingVoice = useRef(false);
@@ -546,13 +614,14 @@ function Dashboard({ session, initialExpenses }) {
     setSuggestion('');
   };
 
-  const performMutation = async (write, refresh, failureMessage) => {
-    if (mutationPending.current || signal.aborted) {
+  const performMutation = async (write, refresh, failureMessage, successMessage = '') => {
+    if (mutationPending.current || signal.aborted || !checkSession(session)) {
       return;
     }
     mutationPending.current = true;
     setWriting(true);
     setError(null);
+    setMutationNotice('');
     let confirmed = false;
     try {
       const result = await write();
@@ -561,6 +630,7 @@ function Dashboard({ session, initialExpenses }) {
         invalidateInsight();
         setReceiptReview(null);
         await refresh(result);
+        if (!signal.aborted && checkSession(session)) setMutationNotice(successMessage);
       }
     } catch (requestError) {
       if (signal.aborted || !checkSession(session)) {
@@ -612,14 +682,33 @@ function Dashboard({ session, initialExpenses }) {
     }
   };
 
-  const handleDelete = (id) => performMutation(
-    () => deleteExpense(id, signal), fetchExpenses, 'Failed to delete that expense.',
-  );
+  const requestExpenseDeletion = (expense) => {
+    setDestructiveAction({
+      title: 'Delete expense?',
+      description: <>Permanently delete <strong>{displayText(expense.description, 'this expense')}</strong> ({formatMoney(expense.amountPaise)})?</>,
+      confirmLabel: 'Delete expense',
+      write: () => deleteExpense(expense.id, signal),
+      refresh: fetchExpenses,
+      failureMessage: 'Failed to delete that expense.',
+      successMessage: 'Expense deleted.',
+    });
+  };
 
-  const handleDeleteArchive = (id) => {
-    if (!mutationPending.current && window.confirm('Delete this monthly record permanently?')) {
-      void performMutation(() => deleteArchive(id, signal), fetchArchives, 'Failed to delete the monthly record.');
-    }
+  const requestArchiveDeletion = (archive) => {
+    setDestructiveAction({
+      title: 'Delete archive?',
+      description: <>Permanently delete the <strong>{displayText(archive.monthLabel, 'monthly archive')}</strong> summary?</>,
+      confirmLabel: 'Delete archive',
+      write: () => deleteArchive(archive.id, signal),
+      refresh: fetchArchives,
+      failureMessage: 'Failed to delete the monthly record.',
+      successMessage: 'Archive deleted.',
+    });
+  };
+
+  const confirmDestructiveAction = (action) => {
+    setDestructiveAction(null);
+    void performMutation(action.write, action.refresh, action.failureMessage, action.successMessage);
   };
 
   const handleScreenshotSelect = async (event) => {
@@ -681,14 +770,16 @@ function Dashboard({ session, initialExpenses }) {
     'Failed to update the category.',
   );
 
-  const handleClearAll = () => {
-    if (!mutationPending.current && window.confirm('This will delete ALL expenses and archive this month. Continue?')) {
-      void performMutation(
-        () => archiveExpenses(signal),
-        () => Promise.all([fetchExpenses(), fetchArchives()]),
-        'Failed to clear expenses.',
-      );
-    }
+  const requestArchiveAll = () => {
+    setDestructiveAction({
+      title: 'Archive and clear all expenses?',
+      description: 'This saves a totals and category summary dated this month, then removes every expense in your account across all months. Individual expenses cannot be restored from the summary.',
+      confirmLabel: 'Archive and clear all',
+      write: () => archiveExpenses(signal),
+      refresh: () => Promise.all([fetchExpenses(), fetchArchives()]),
+      failureMessage: 'Failed to archive and clear the expenses.',
+      successMessage: 'Expenses archived and cleared.',
+    });
   };
 
   const handleExport = async () => {
@@ -785,7 +876,15 @@ function Dashboard({ session, initialExpenses }) {
           <div className="data-status">{dataStatus}</div>
         </section>
 
-        {error && <div className="app-error" role="alert">{error}<button type="button" onClick={() => setError(null)}>×</button></div>}
+        {error && <div className="app-error" role="alert">{error}<button type="button" aria-label="Dismiss error" onClick={() => setError(null)}>×</button></div>}
+        <div role="status">{mutationNotice && <p className="notice-box mutation-notice">{mutationNotice}</p>}</div>
+        {destructiveAction && (
+          <ConfirmDestructiveAction
+            action={destructiveAction}
+            onCancel={() => setDestructiveAction(null)}
+            onConfirm={confirmDestructiveAction}
+          />
+        )}
 
         <section className="metric-grid" aria-label="Spending summary">
           <article className="metric-card metric-featured">
@@ -1001,12 +1100,12 @@ function Dashboard({ session, initialExpenses }) {
                       <div className="exp-left">
                         <span className="exp-desc">{displayText(expense.description)}</span>
                         <div className="expense-meta">
-                        <span className={`exp-category cat-${categoryStyle.toLowerCase()}`} onClick={() => { if (!writing) setEditingCategoryId(expense.id); }} title="Click to change category">{category} · edit</span>
+                          <button type="button" className={`exp-category cat-${categoryStyle.toLowerCase()}`} onClick={() => setEditingCategoryId(expense.id)} disabled={writing} title="Change category">{category} · edit</button>
                           {getDateForExpense(expense) && <time dateTime={expense.expenseDate}>{getDateForExpense(expense).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</time>}
                         </div>
-                        {editingCategoryId === expense.id && <select className="category-select" value={category} onChange={(event) => handleCategoryChange(expense.id, event.target.value)} onBlur={() => setEditingCategoryId(null)} disabled={writing} autoFocus>{EXPENSE_CATEGORIES.map((name) => <option key={name} value={name}>{name}</option>)}</select>}
+                        {editingCategoryId === expense.id && <select className="category-select" aria-label="Expense category" value={category} onChange={(event) => handleCategoryChange(expense.id, event.target.value)} onBlur={() => setEditingCategoryId(null)} disabled={writing} autoFocus>{EXPENSE_CATEGORIES.map((name) => <option key={name} value={name}>{name}</option>)}</select>}
                       </div>
-                      <div className="exp-right"><span className="exp-amount">{formatMoney(expense.amountPaise)}</span><button className="delete-btn" type="button" onClick={() => handleDelete(expense.id)} title="Delete expense" disabled={writing}>×</button></div>
+                      <div className="exp-right"><span className="exp-amount">{formatMoney(expense.amountPaise)}</span><button className="delete-btn" type="button" onClick={() => requestExpenseDeletion(expense)} aria-label="Delete expense" title="Delete expense" disabled={writing}>×</button></div>
                     </li>
                   );
                 })}
@@ -1016,18 +1115,18 @@ function Dashboard({ session, initialExpenses }) {
 
           <article className="panel archive-box">
             <div className="panel-heading"><div><p className="eyebrow">Saved snapshots</p><h2>Monthly history</h2></div><span className="panel-caption">{archives.length} archived</span></div>
-            {archives.length === 0 ? <p className="empty-text">When you clear a month, its snapshot will be saved here.</p> : (
+            {archives.length === 0 ? <p className="empty-text">When you archive expenses, the summary will appear here.</p> : (
               <div className="archive-cards">
                 {[...archives].reverse().map((archive, index, visibleArchives) => {
                   const previous = visibleArchives[index + 1];
                   const diff = previous?.totalPaise
                     ? ((Number(archive.totalPaise - previous.totalPaise) / Number(previous.totalPaise)) * 100).toFixed(1)
                     : null;
-                  return <div key={archive.id} className="archive-card"><button className="archive-delete-btn" type="button" onClick={() => handleDeleteArchive(archive.id)} title="Delete this record" disabled={writing}>×</button><h3>{displayText(archive.monthLabel, 'Monthly archive')}</h3><p className="archive-total">{formatMoney(archive.totalPaise)}</p>{diff !== null && <p className={`archive-diff ${Number(diff) > 0 ? 'up' : 'down'}`}>{Number(diff) > 0 ? '↑' : '↓'} {Math.abs(diff)}% vs previous</p>}</div>;
+                  return <div key={archive.id} className="archive-card"><button className="archive-delete-btn" type="button" onClick={() => requestArchiveDeletion(archive)} aria-label="Delete archive" title="Delete this record" disabled={writing}>×</button><h3>{displayText(archive.monthLabel, 'Monthly archive')}</h3><p className="archive-total">{formatMoney(archive.totalPaise)}</p>{diff !== null && <p className={`archive-diff ${Number(diff) > 0 ? 'up' : 'down'}`}>{Number(diff) > 0 ? '↑' : '↓'} {Math.abs(diff)}% vs previous</p>}</div>;
                 })}
               </div>
             )}
-            <button className="clear-btn" type="button" onClick={handleClearAll} disabled={writing || expenses.length === 0}>Archive & clear current month</button>
+            <button className="clear-btn" type="button" onClick={requestArchiveAll} disabled={writing || expenses.length === 0}>Archive & clear all expenses</button>
           </article>
         </section>
 
