@@ -3,10 +3,10 @@ import axios from 'axios';
 import { ApiError, requestError, retryDeadline } from './apiErrors';
 import { checkSession, endSession, getSession } from './authStorage';
 
-const PRODUCTION_API = 'https://ai-expense-tracker-ow9p.onrender.com/api';
-const baseURL = import.meta.env.VITE_API_BASE_URL?.trim() || PRODUCTION_API;
+const approvedApi = import.meta.env.APP_APPROVED_API_BASE;
+const baseURL = import.meta.env.VITE_API_BASE_URL?.trim() || approvedApi;
 const approvedBase = new URL(
-  import.meta.env.DEV && /^\/api\/?$/.test(baseURL) ? '/api' : PRODUCTION_API,
+  import.meta.env.DEV && /^\/api\/?$/.test(baseURL) ? '/api' : approvedApi,
   window.location.origin,
 );
 const PUBLIC_PATHS = new Set(['/api/auth/login', '/api/auth/register']);
@@ -42,6 +42,10 @@ function applyCooldown(config, destination, session) {
 }
 
 api.interceptors.request.use((config) => {
+  if (import.meta.env.APP_REQUIRED_SITE_ORIGIN
+    && window.location.origin !== import.meta.env.APP_REQUIRED_SITE_ORIGIN) {
+    throw new ApiError('The API destination is unavailable.');
+  }
   const configuredBase = new URL(baseURL, window.location.origin);
   const destination = new URL(api.getUri(config), window.location.origin);
   if (configuredBase.origin !== approvedBase.origin

@@ -96,3 +96,11 @@ At Phase 9 start, GitHub showed the security branch still at the Phase 8 impleme
 ### Resume prompt
 
 > Continue the frontend security hardening from the checkout listed in SECURITY_PROGRESS.md. Read the tracker, verify the frontend root, origin, clean security branch, and the latest manual push if I confirm it. Phases 1 through 15 are complete and Phase 16 is partially completed. Verify the manual Phase 16 push, then continue the authenticated live test once I authorize the account, origin and scope. Preserve the frontend-only scope, local phase commits with [skip netlify], manual pushes, no main merges or deployments, and separate approval before every next phase.
+
+## Final Phase 2 — Staging build checkpoint
+
+The reviewed base is `8fa610812993672530e07abc760ee86798c6f51c` on `security/frontend-hardening`. Build with `npm.cmd run build -- --mode staging` for the separate `dist-staging` artifact. The browser only sends API requests when served from `https://ai-expense-tracker-staging.netlify.app` and can send them only to `https://ai-expense-tracker-staging.onrender.com/api`. A staging build rejects an unrelated API override. Verify ownership of both names before publishing. If either assigned host differs, review the exact replacement before deployment. Never publish the staging output on the production site.
+
+Frontend lint and both builds passed. Chromium passed all 100 browser checks, including the two new tests that exercise the built staging artifact with synthetic mocked HTTP. The production JavaScript SHA-256 matches the previous release artifact, and the production header file is identical to the existing policy. The staging header file differs only in the approved connection origin. An initial test launch lacked the browser executable on the default search path. The rerun used the existing local Playwright cache and passed.
+
+The staging artifact remains local. Hosted authentication, actual hosted CSP and CORS, database writes, Groq, monitoring, and rollback are outstanding. The backend final-hardening tracker records provisioning and access evidence. No production environment or frontend hosting configuration was modified.
