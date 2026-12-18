@@ -55,7 +55,7 @@ The dashboard sums the currently loaded expense list in integer paise and format
 
 ## Hosted session verification
 
-Before release, validate the Netlify rewrite with synthetic accounts for Origin and marker checks, Secure and HttpOnly cookie forwarding, no-store responses, rotation, revocation and expiration. Roll back matching frontend and backend versions as a pair. Plan for users to sign in again after a rollback.
+The isolated staging pair verified first-party sign-in through the Netlify rewrite, exact browser CORS, Secure and HttpOnly cookie forwarding, no-store, rotation, revocation and expiration. Verify the production deployment configuration during the coordinated release. Roll back matching frontend and backend versions as a pair. Plan for users to sign in again after a rollback.
 
 ## Phase 16 compatibility evidence
 
