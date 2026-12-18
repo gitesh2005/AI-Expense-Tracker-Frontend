@@ -4,6 +4,9 @@ const ENDED_SESSION_PREFIX = 'expense-tracker-ended-';
 const MAX_TOKEN_LENGTH = 8192;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const SESSION_GROUP = /^[a-f0-9]{32}$/;
+const TIMING_KEY = 'expense-tracker-session-timing';
+const IDLE_MS = 30 * 60_000;
+const MAX_SESSION_MS = 7 * 24 * 60 * 60_000;
 
 export const SESSION_ENDED_EVENT = 'expense-tracker:session-ended';
 
@@ -31,7 +34,10 @@ function readClaims(token) {
       return null;
     }
     // Claims guide local expiry and display. The API verifies the signature and authorizes requests.
-    return { expiresAt: claims.exp * 1000, email: typeof claims.email === 'string' ? claims.email : '' };
+    const sessionId = SESSION_GROUP.test(claims.sid ?? '') ? claims.sid : null;
+    const lifetime = (claims.exp - claims.iat) * 1000;
+    if (sessionId && (!Number.isSafeInteger(lifetime) || lifetime <= 0 || lifetime > 900_000)) return null;
+    return { expiresAt: claims.exp * 1000, lifetime, sessionId, email: typeof claims.email === 'string' ? claims.email : '' };
   } catch {
     return null;
   }
@@ -46,15 +52,20 @@ function clearTabStorage() {
   try {
     window.sessionStorage.removeItem(AUTH_STORAGE_KEY);
     window.sessionStorage.removeItem(SESSION_GROUP_KEY);
+    window.sessionStorage.removeItem(TIMING_KEY);
   } catch {
     // The active session can still be cleared from memory when storage is unavailable.
   }
 }
 
-function persistSession(token, group) {
+function persistSession(token, group, timing) {
   try {
     window.sessionStorage.setItem(SESSION_GROUP_KEY, group);
     window.sessionStorage.setItem(AUTH_STORAGE_KEY, token);
+    if (timing?.managedBrowser) {
+      const { sessionId, expiresAt, lastActivity, absoluteUntil, renewAttempt } = timing;
+      window.sessionStorage.setItem(TIMING_KEY, JSON.stringify({ sessionId, expiresAt, lastActivity, absoluteUntil, renewAttempt }));
+    }
     return true;
   } catch {
     clearTabStorage();
@@ -103,15 +114,28 @@ function restoreSession() {
     }
 
     const claims = readClaims(token);
-    const expired = claims !== null && claims.expiresAt <= Date.now();
+    const savedTiming = claims?.sessionId ? JSON.parse(storage.getItem(TIMING_KEY) || 'null') : null;
+    const timing = savedTiming?.sessionId === claims?.sessionId ? savedTiming : null;
+    const now = Date.now();
+    const expired = claims !== null && (timing
+      ? !(timing.expiresAt > 0)
+        || !(timing.absoluteUntil > now) || !(timing.lastActivity + IDLE_MS > now)
+      : claims.expiresAt <= now);
     const storedGroup = storage.getItem(SESSION_GROUP_KEY);
     if (!claims || expired || hasOpener || sessionWasEnded(storedGroup)) {
       clearTabStorage();
       return { session: null, expired };
     }
     const group = SESSION_GROUP.test(storedGroup) ? storedGroup : newSessionGroup();
-    const persisted = persistSession(token, group);
-    const session = { token, ...claims, group, persisted, controller: new AbortController() };
+    const session = { token, ...claims, group, controller: new AbortController() };
+    if (timing) {
+      session.managedBrowser = true;
+      session.expiresAt = timing.expiresAt;
+      session.lastActivity = timing.lastActivity;
+      session.absoluteUntil = timing.absoluteUntil;
+      session.renewAttempt = SESSION_GROUP.test(timing.renewAttempt ?? '') ? timing.renewAttempt : null;
+    }
+    session.persisted = persistSession(token, group, session);
     return { session, expired: false };
   } catch {
     return { session: null, expired: false };
@@ -130,7 +154,9 @@ export function checkSession(session) {
   if (!session || session !== activeSession) {
     return false;
   }
-  if (session.expiresAt <= Date.now()) {
+  const now = Date.now();
+  if (session.managedBrowser ? now >= session.absoluteUntil || now >= session.lastActivity + IDLE_MS
+    : now >= session.expiresAt) {
     endSession(session, 'expired');
     return false;
   }
@@ -164,7 +190,9 @@ export function onSessionStorageChange(event) {
 export function startSession(auth) {
   const token = auth?.token;
   const claims = readClaims(token);
-  if (!claims || claims.expiresAt <= Date.now()) {
+  const now = Date.now();
+  const managedBrowser = auth?.managedBrowser === true;
+  if (!claims || (managedBrowser && !claims.sessionId) || (!managedBrowser && claims.expiresAt <= now)) {
     return null;
   }
 
@@ -174,13 +202,42 @@ export function startSession(auth) {
   const group = newSessionGroup();
   activeSession = {
     token,
-    expiresAt: claims.expiresAt,
+    expiresAt: managedBrowser ? now + claims.lifetime : claims.expiresAt,
+    sessionId: claims.sessionId,
+    managedBrowser,
+    lastActivity: now,
+    absoluteUntil: now + MAX_SESSION_MS,
     email: typeof auth.user?.email === 'string' ? auth.user.email : claims.email,
     group,
-    persisted: persistSession(token, group),
     controller: new AbortController(),
   };
+  activeSession.persisted = persistSession(token, group, activeSession);
   return activeSession;
+}
+
+export function prepareRenewalAttempt(session) {
+  if (!session.renewAttempt) {
+    session.renewAttempt = newSessionGroup();
+    session.persisted = persistSession(session.token, session.group, session);
+  }
+  return session.renewAttempt;
+}
+
+export function replaceAccessToken(session, auth) {
+  const claims = readClaims(auth?.token);
+  if (!checkSession(session) || !claims || claims.sessionId !== session.sessionId) return false;
+  session.token = auth.token;
+  session.expiresAt = Date.now() + claims.lifetime;
+  session.renewAfter = 0;
+  session.renewAttempt = null;
+  session.persisted = persistSession(session.token, session.group, session);
+  return true;
+}
+
+export function markSessionActivity(session) {
+  if (!session?.managedBrowser || !checkSession(session) || Date.now() - session.lastActivity < 15_000) return;
+  session.lastActivity = Date.now();
+  session.persisted = persistSession(session.token, session.group, session);
 }
 
 export function endSession(session, reason = 'signed-out') {
@@ -188,9 +245,10 @@ export function endSession(session, reason = 'signed-out') {
     return;
   }
 
-  if (session.expiresAt > Date.now()) {
+  const endedUntil = session.managedBrowser ? session.absoluteUntil : session.expiresAt;
+  if (endedUntil > Date.now()) {
     try {
-      window.localStorage.setItem(endedSessionKey(session.group), String(session.expiresAt));
+      window.localStorage.setItem(endedSessionKey(session.group), String(endedUntil));
     } catch {
       // The current tab still signs out if shared storage is unavailable.
     }

@@ -241,3 +241,11 @@ Exact checkpoint `a04048e91abd30e380b39817242fed07b40a1e8f` passed every step of
 The published staging JavaScript matched the tested SHA-256 `fafc36569475d9a28a9de40ecef8a4b29121cf6c1c04c24348f84236d57f7e81`. The saved logs record eight passing browser checkpoints and one separate passing API checkpoint against the isolated staging stack. Coverage included CSP, CORS, no-store, sign-in, tab-scoped sessions, actual server expiry, two-account isolation, exact amounts, expense and archive workflows, XLSX export, rate-limit headers, idempotent manual-create replay, and safe receipt fallback without a write. [Staging Netlify deploy](https://app.netlify.com/projects/ai-expense-tracker-staging/deploys/6b23b38e13a39b0259ae081c)
 
 The hosted run used Chromium and synthetic data. The December 18 review preserved existing evidence without repeating the run. Live Groq success, alert delivery and retention, and rollback remain outside that evidence.
+
+## Final Phase 3 local verification
+
+- `npm.cmd run lint` passed. The Vite production and isolated staging builds succeeded. Both generated auth-only proxy destinations matched the intended deployment.
+- `npm.cmd test -- --workers=3 --reporter=dot` passed all 106 Chromium tests. `npm.cmd test -- --config=playwright.cross-browser.config.mjs --workers=1 --reporter=dot` passed all three Firefox workflow tests.
+- The local tests exercise neutral registration, renewal at the short staging access lifetime, a lost refresh response, reload, concurrent protected actions, inactivity, invalid refresh, sign-out and the existing expense workflows. The managed-session browser tests use controlled API responses.
+- Hosted GitHub CI and synthetic browser smoke testing through the real Netlify and Render proxy remain pending. Mandatory production release blockers remain pending: live Groq functionality with an isolated staging credential, alert delivery and log retention, and rollback across two known-good staging versions.
+- Redacted Gitleaks scans of the staged patch and both compiled artifacts found no leaks.

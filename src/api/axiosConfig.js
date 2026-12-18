@@ -2,6 +2,7 @@ import axios from 'axios';
 
 import { ApiError, requestError, retryDeadline } from './apiErrors';
 import { checkSession, endSession, getSession } from './authStorage';
+import { ensureFreshSession } from './browserAuth';
 
 const approvedApi = import.meta.env.APP_APPROVED_API_BASE;
 const baseURL = import.meta.env.VITE_API_BASE_URL?.trim() || approvedApi;
@@ -41,7 +42,7 @@ function applyCooldown(config, destination, session) {
   cooldownScopes.set(config, { key, cooldowns });
 }
 
-api.interceptors.request.use((config) => {
+api.interceptors.request.use(async (config) => {
   if (import.meta.env.APP_REQUIRED_SITE_ORIGIN
     && window.location.origin !== import.meta.env.APP_REQUIRED_SITE_ORIGIN) {
     throw new ApiError('The API destination is unavailable.');
@@ -78,6 +79,10 @@ api.interceptors.request.use((config) => {
     throw new axios.CanceledError('The session is no longer active.');
   }
 
+  await ensureFreshSession(session);
+  if (!checkSession(session) || session.controller.signal.aborted || session.expiresAt <= Date.now()) {
+    throw new axios.CanceledError('The session is no longer active.');
+  }
   applyCooldown(config, destination, session);
   config.signal = session.controller.signal;
   config.headers.set('Authorization', `Bearer ${session.token}`);
@@ -88,7 +93,8 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     const session = getSession();
-    if (error.response?.status === 401 && session && error.config?.signal === session.controller.signal) {
+    if (error.response?.status === 401 && session && error.config?.signal === session.controller.signal
+      && error.config?.headers?.get('Authorization') === `Bearer ${session.token}`) {
       endSession(session, 'expired');
     }
     const status = error.response?.status;
@@ -108,5 +114,24 @@ api.interceptors.response.use(
     throw error instanceof ApiError ? error : requestError(error, retryAt);
   },
 );
+
+export async function revokeDirectAccess(token) {
+  const site = import.meta.env.APP_REQUIRED_SITE_ORIGIN;
+  if (site && site !== window.location.origin) return false;
+  try {
+    const response = await fetch(new URL(approvedBase.pathname + '/auth/logout', approvedBase), {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token },
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    });
+    return response.status === 204 || response.status === 401;
+  } catch {
+    return false;
+  }
+}
 
 export default api;

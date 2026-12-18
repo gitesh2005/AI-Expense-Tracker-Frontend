@@ -503,3 +503,14 @@ test('rejects oversized registration fields without truncating the password or s
   await expect(password).toHaveAttribute('type', 'password');
   expect(calls).toEqual([]);
 });
+
+
+test('neutral registration acknowledgement asks for sign-in without authenticating', async ({ page, baseURL }) => {
+  const { calls } = await mockSessionApi(page, baseURL, { 'POST /api/auth/register': { status: 202 } });
+  await page.goto('/');
+  await signIn(page, { register: true });
+
+  await expect(page.getByRole('status')).toHaveText('If registration succeeded, you can now sign in with your email and password.');
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  expect(calls.map(({ path }) => path)).toEqual(['/api/auth/register']);
+});

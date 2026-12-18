@@ -1,6 +1,7 @@
 import { EXPENSE_CATEGORIES, EXPENSE_DESCRIPTION_LIMIT, toPaise } from '../finance';
 import { ApiError } from './apiErrors';
 import api from './axiosConfig';
+import { browserSessionsEnabled, browserSignIn } from './browserAuth';
 
 const RECORD_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -87,7 +88,9 @@ function readList(value, readRow) {
 
 export async function authenticate(mode, credentials, signal) {
   const path = mode === 'register' ? '/auth/register' : '/auth/login';
-  const { data } = await api.post(path, credentials, { signal, timeout: AUTH_TIMEOUT_MS });
+  if (mode === 'login' && browserSessionsEnabled()) return browserSignIn(credentials, signal);
+  const { data, status } = await api.post(path, credentials, { signal, timeout: AUTH_TIMEOUT_MS });
+  if (mode === 'register' && status === 202) return { registrationAccepted: true };
   if (typeof data?.token !== 'string' || typeof data.user?.email !== 'string' || !data.user.email
     || data.user.email.length > 254) {
     throw invalidResponse('The server did not return a valid session. Please try again.');

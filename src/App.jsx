@@ -10,8 +10,10 @@ import {
 } from 'recharts';
 
 import { getErrorMessage } from './api/apiErrors';
+import { ensureFreshSession, signOutSession } from './api/browserAuth';
+import { revokeDirectAccess } from './api/axiosConfig';
 import {
-  checkSession, endSession, getSession, initialSessionExpired,
+  checkSession, getSession, initialSessionExpired, markSessionActivity,
   onSessionStorageChange, SESSION_ENDED_EVENT, startSession,
 } from './api/authStorage';
 import {
@@ -39,6 +41,12 @@ function formatCompactMoney(paise) {
   return paise % 100n === 0n ? `₹${paise / 100n}` : formatMoney(paise);
 }
 
+async function signOut(session) {
+  if (!await signOutSession(session, revokeDirectAccess) && !getSession()) {
+    window.dispatchEvent(new CustomEvent(SESSION_ENDED_EVENT, { detail: 'logout-unconfirmed' }));
+  }
+}
+
 function displayText(value, fallback = '') {
   return typeof value === 'string' && value !== '' ? value : fallback;
 }
@@ -47,9 +55,6 @@ function getAuthErrorMessage(error, isRegistering) {
   const status = error?.status;
   if (status === 401 && !isRegistering) {
     return 'The email or password is incorrect.';
-  }
-  if (status === 409 && isRegistering) {
-    return 'An account with this email already exists.';
   }
   if (status === 400 || status === 422) {
     return 'Check your email and password and try again.';
@@ -128,6 +133,7 @@ function AuthScreen({ onAuthenticated, notice }) {
   const [password, setPassword] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [registrationNotice, setRegistrationNotice] = useState('');
   const [error, setError] = useState('');
   const pendingRequest = useRef(null);
 
@@ -186,6 +192,12 @@ function AuthScreen({ onAuthenticated, notice }) {
       if (controller.signal.aborted) {
         return;
       }
+      if (auth?.registrationAccepted) {
+        setMode('login');
+        setPassword('');
+        setRegistrationNotice('If registration succeeded, you can now sign in with your email and password.');
+        return;
+      }
       const session = startSession(auth);
       if (!session) {
         setError('The server did not return a valid session. Please try again.');
@@ -207,6 +219,7 @@ function AuthScreen({ onAuthenticated, notice }) {
 
   const changeMode = (nextMode) => {
     setMode(nextMode);
+    setRegistrationNotice('');
     setError('');
     setPassword('');
     setPasswordVisible(false);
@@ -235,7 +248,7 @@ function AuthScreen({ onAuthenticated, notice }) {
           <p>{isRegistering ? 'Start building a clearer view of your spending.' : 'Your spending snapshot is waiting for you.'}</p>
         </div>
 
-        {notice && <div className="notice-box" role="status">{notice}</div>}
+        {(registrationNotice || notice) && <div className="notice-box" role="status">{registrationNotice || notice}</div>}
         {error && <div className="form-error" role="alert">{error}</div>}
 
         <form className="auth-form" onSubmit={handleSubmit}>
@@ -299,7 +312,8 @@ function App() {
   useEffect(() => {
     const handleSessionEnded = (event) => {
       setSession(null);
-      setNotice(event.detail === 'expired' ? SESSION_EXPIRED_NOTICE : '');
+      setNotice(event.detail === 'expired' ? SESSION_EXPIRED_NOTICE : event.detail === 'logout-unconfirmed'
+        ? 'Signed out here. The server could not confirm sign-out. Check your network connection.' : '');
     };
     const handlePageHide = () => {
       suspended.current = true;
@@ -336,17 +350,33 @@ function App() {
     }
 
     let timer;
+    let active = true;
     const checkExpiry = () => {
       window.clearTimeout(timer);
-      if (checkSession(session)) {
+      if (!active || !checkSession(session)) return;
+      if (session.managedBrowser) {
+        if (!document.hidden && Date.now() - session.lastActivity <= 120_000) {
+          void ensureFreshSession(session).catch(() => {});
+        }
+        timer = window.setTimeout(checkExpiry, Math.min(15_000, Math.max(1_000, session.expiresAt - Date.now() - 10_000)));
+      } else {
         timer = window.setTimeout(checkExpiry, Math.min(Math.max(0, session.expiresAt - Date.now()), MAX_TIMER_DELAY));
       }
     };
+    const activity = () => {
+      markSessionActivity(session);
+      checkExpiry();
+    };
     checkExpiry();
     window.addEventListener('focus', checkExpiry);
+    window.addEventListener('pointerdown', activity);
+    window.addEventListener('keydown', activity);
     return () => {
+      active = false;
       window.clearTimeout(timer);
       window.removeEventListener('focus', checkExpiry);
+      window.removeEventListener('pointerdown', activity);
+      window.removeEventListener('keydown', activity);
     };
   }, [session]);
 
@@ -409,7 +439,7 @@ function SessionGate({ session }) {
             }}>Try again</button>
           </>
         ) : <p className="notice-box" role="status">Loading your dashboard…</p>}
-        <button type="button" className="ghost-button" onClick={() => endSession(session)}>Sign out</button>
+        <button type="button" className="ghost-button" onClick={() => void signOut(session)}>Sign out</button>
       </section>
     </main>
   );
@@ -862,7 +892,7 @@ function Dashboard({ session, initialExpenses }) {
         </div>
         <div className="topbar-actions">
           <span className="account-email" title={userEmail}>{userEmail}</span>
-          <button className="ghost-button" type="button" onClick={() => endSession(session)}>Sign out</button>
+          <button className="ghost-button" type="button" onClick={() => void signOut(session)}>Sign out</button>
         </div>
       </header>
 

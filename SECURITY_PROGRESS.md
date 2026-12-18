@@ -106,3 +106,20 @@ Frontend lint and both builds passed. Chromium passed all 100 browser checks, in
 The staging artifact from `a04048e91abd30e380b39817242fed07b40a1e8f` was published only to the isolated Netlify staging project. Both checkpoint commits are on GitHub and passed hosted CI. The synthetic hosted browser run verified CSP and CORS, registration, login, logout, token expiry, account isolation, browser-visible retry headers, and financial workflows. Production Netlify still serves deploy `6adda4434153b3c06e27c8c8` at `main` baseline `c898e2f`. [Frontend CI](https://github.com/gitesh2005/AI-Expense-Tracker-Frontend/actions/runs/50028977916) · [Hosted evidence](SECURITY_TEST_REPORT.md#final-phase-2-hosted-integration-evidence)
 
 The December 18 review preserved the hosted logs without rerunning tests. The staging API was returned to its suspended state after an intervening resume. Live Groq success still requires a staging-only key. Alert delivery, retention and rollback rehearsal remain open. Production deployment requires separate approval. Final Phase 3 awaits explicit approval.
+
+
+## Final Phase 3 intake — Unexpected session expiration
+
+A user reported needing to sign in again possibly within one to two minutes. The elapsed time, affected deployment, trigger, and cause are unverified. The Final Phase 2 staging smoke test deliberately exercised a 120-second JWT. That isolated setting does not establish the production session lifetime.
+
+After explicit phase approval, correlate the deployed revision, token timing and sanitized HTTP status with frontend expiry timers, session restoration and storage, account switching and tab behavior, active 401 handling, 403 handling, and transient network errors. Compare production, staging and local behavior. The proposed renewal and revocation policy remains subject to investigation, browser compatibility review and synthetic staging verification.
+
+## Final Phase 3 — Remaining application security
+
+**Status: IN PROGRESS.** Local implementation and test verification are complete. Security-branch pushes, exact hosted CI checks and authenticated staging verification remain pending.
+
+Staging’s 120-second JWT was intentional. The user confirmed the affected site was Netlify staging. The previous browser cleared the session at the signed expiry and had no renewal path. This explains a sign-in prompt at that boundary. An exact timestamp and triggering request were unavailable. The saved production Render value was 3,600 seconds. No production account was used.
+
+The candidate keeps refresh credentials in path-scoped first-party HttpOnly cookies. Protected expense calls keep scoped bearer access. Active sessions renew across the short access expiry. Logout clears frontend data immediately and asks the backend to revoke. A temporary outage preserves eligible sessions and reports unconfirmed revocation. Neutral registration sends users to sign-in. Production and staging builds point their auth-only proxies to different exact Render services.
+
+Local lint, both Vite builds, 106 Chromium tests and three Firefox workflow regressions passed. The real Netlify proxy, Render cookie behavior and coordinated staging rollout remain to be verified after manual pushes. Mandatory production release blockers remain pending: live Groq functionality with an isolated staging credential, alert delivery and log retention, and rollback across two known-good staging versions.

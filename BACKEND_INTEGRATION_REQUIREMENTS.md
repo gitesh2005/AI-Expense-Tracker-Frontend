@@ -2,13 +2,11 @@
 
 ## Authentication contract
 
-The reviewed Spring Boot source accepts `POST /api/auth/login` and `POST /api/auth/register` with JSON `email` and `password`. Both respond with a JWT `token` and a `user` object containing `id` and `email`. Registration returns HTTP 201. The reviewed JWT service issues signed tokens containing `sub`, `email`, `iat` and `exp`. The configured lifetime comes from Spring Boot. Its source default is 3600 seconds.
+The Final Phase 3 candidate accepts JSON email and password at direct and browser login. Direct login still returns the bearer token and user object. Registration responds with empty HTTP 202 for new and existing addresses. The frontend guides users to sign in. Production and staging builds route the three browser session operations through their exact Netlify same-origin proxy. Protected expense routes keep direct bearer authorization to the exact configured backend.
 
-The frontend sends no bearer token on login or registration. Protected calls send `Authorization: Bearer <token>` only to the approved Render origin under `/api/`, or through the same-origin Vite `/api` proxy in development. The frontend rejects redirects and omits cookies on these requests. Production `VITE_API_BASE_URL` may use the approved canonical HTTPS URL with or without a trailing slash. An origin change requires updating the frontend allowlist and the deployment configuration together.
+The browser session has up to 15-minute access tokens, 30-minute inactivity and seven-day absolute expiry. The backend honors shorter configured access lifetimes. Active renewal uses a path-scoped, Secure, HttpOnly, SameSite=Strict refresh cookie and exact Origin and request-marker validation. Renewal rotates the cookie and detects reuse. The browser uses a consistent random attempt ID for a retry and coalesces concurrent renewal. The backend checks signed session ownership and revocation on protected calls.
 
-The reviewed controllers expose no refresh, revoke, or logout endpoint. The frontend clears local state on expiry or on a 401 from the active session and prompts for sign-in without replaying the request. The backend must validate signatures and expiry, enforce ownership on each operation, and decide whether to support server-side revocation. If refresh tokens are introduced, implement rotation and reuse detection in the backend and document concurrency, invalidation and retry semantics before adding frontend refresh.
-
-The frontend uses the existing authenticated `GET /api/expenses` response to open the dashboard on sign-in and when restoring a session. It reuses that response for the initial ledger and requests archives only after the check succeeds. This flow uses the existing expense-array response and 401 handling. It requires no new backend route or response field.
+Logout clears local state immediately. Browser logout revokes the bound session through the proxy. Direct mode uses the protected bearer logout operation. The UI reports when network conditions prevent server confirmation. Credentialed cross-origin CORS is unnecessary. See the backend's integration contract for the exact routes and transition behavior.
 
 ## Sensitive response caching
 
@@ -23,7 +21,7 @@ The frontend client currently sends no query parameters. If the frontend later u
 - The client never automatically replays a request. After 429 or 503, a valid `Retry-After` delay or HTTP date blocks early manual requests to the same method and path in the signed-in session or unauthenticated page that received it. A 429 with an unavailable or malformed header uses a five-second fallback. Expose `Retry-After` on cross-origin rate-limit and service-unavailable responses if the backend sends it. Live rate-limited responses and header visibility remain unverified. [MDN Retry-After](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After) · [MDN header exposure](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Expose-Headers)
 - The reviewed receipt endpoint accepts one multipart image part named `image` for PNG, JPEG and WebP. Spring Boot configures 5 MiB for the file and for the entire request. The browser caps the file at 5 MiB minus 4 KiB to leave room for multipart headers. It checks extension, MIME, raster headers, decode, and dimensions (8192 pixels per side and 24 million pixels total). The dimension caps are frontend limits. Receipt extraction currently creates the expense. An editable pre-save preview requires a backend extraction-only operation.
 - The reviewed backend validates size and declared MIME, then forwards the file bytes to the provider. The backend must independently identify the actual format, verify signatures and contents, bound decoded dimensions and resource use, and enforce authorization before accepting an upload. Verify these controls and the authenticated upload contract before release.
-- The existing expense, archive, insight and export routes are recorded in [SECURITY_AUDIT.md](SECURITY_AUDIT.md). Browser session cleanup cannot revoke a bearer token or dictate server cache retention. Sensitive responses require appropriate backend cache directives.
+- The existing expense, archive, insight and export routes are recorded in [SECURITY_AUDIT.md](SECURITY_AUDIT.md). Local cleanup alone cannot confirm server-side revocation or dictate server cache retention. Sensitive responses require appropriate backend cache directives.
 
 ## Frontend API handling
 
@@ -55,11 +53,9 @@ The dashboard sums the currently loaded expense list in integer paise and format
 - `POST /api/expenses/from-screenshot` sends one multipart `image` after confirmation. The backend sends the image to its AI provider, assigns a date and category, and creates the expense in the same request. The frontend validates the saved response and refreshes the ledger. A 2xx with unusable review data prompts the user to check the ledger before sending again.
 - An editable preview before saving requires a separately approved non-mutating extraction operation with authorization, rate limits, file validation, and data-handling controls. The user can then confirm or correct the draft before using the existing create endpoint. The category is editable today after saving. Correcting the saved amount or description uses deletion and manual re-entry.
 
-## Future HttpOnly-cookie option
+## Hosted session verification
 
-This option requires an approved backend change. The server would issue and invalidate a Secure, HttpOnly cookie with narrow scope and a SameSite policy appropriate to the frontend and API domains. With cross-site Netlify and Render domains, a directly shared browser flow may require `SameSite=None; Secure` and is subject to browser third-party cookie restrictions. A deliberately designed same-site deployment could support stronger SameSite settings.
-
-Use CSRF controls for authenticated state-changing requests, such as trusted Origin checks and a CSRF token. Configure credentialed CORS for explicit frontend origins and have the frontend opt in to sending credentials. Define session revocation or refresh rotation before enabling concurrent browser sessions. [MDN CORS and credentials](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS#requests_with_credentials)
+Before release, validate the Netlify rewrite with synthetic accounts for Origin and marker checks, Secure and HttpOnly cookie forwarding, no-store responses, rotation, revocation and expiration. Roll back matching frontend and backend versions as a pair. Plan for users to sign in again after a rollback.
 
 ## Phase 16 compatibility evidence
 

@@ -2,7 +2,7 @@
 
 ## Authentication and browser storage
 
-Spring Boot issues the bearer access token and verifies its signature, expiry and permissions. The frontend checks token shape and expiration before restoring a session or sending an authenticated request. Decoded claims are used for expiry and account display only. Login and registration send credentials in the JSON request body to the approved API.
+Spring Boot issues the bearer access token and verifies its signature, expiry and permissions. The frontend checks token shape and expiration before restoring a session or sending an authenticated request. Decoded claims are used for expiry and account display only. Hosted browser login sends credentials in the JSON request body through the first-party auth proxy. Registration and direct-mode login use the approved API.
 
 The frontend keeps one active session in memory. It stores the access token and an opaque session-group ID in `sessionStorage` to preserve reloads in the same tab. It removes the old persistent `localStorage` entry without restoring its contents. This requires a fresh sign-in for users with only a legacy session. When tab storage is unavailable, sign-in works in memory until reload.
 
@@ -13,7 +13,7 @@ The frontend keeps one active session in memory. It stores the access token and 
 | Memory | Minimizes storage lifetime and signs the user out on a full reload. Code executing within the origin can still use an active session. |
 | HttpOnly cookie | Prevents scripts from reading the cookie value. It requires a backend session contract and CSRF protection. Code executing within the origin can still perform actions through the browser session. [OWASP storage guidance](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html#local-storage) |
 
-The frontend removes its tab token when the session expires, the API rejects the current bearer token, or the user signs out. Ending a session cancels its pending requests and unmounts its dashboard, including expense lists, archives, AI suggestions, draft inputs and microphone state. A new document with an opener discards credentials copied from that opener and clears its opener reference. Copies of a tab session share a random group ID. A sign-out marker keyed by that ID lets copies discard the session when shared storage is available. The marker contains an expiration timestamp, and the app removes expired markers at startup. Independent sign-ins use different groups. Client sign-out does not revoke a server-issued token.
+The frontend removes its tab token when the session expires, the API rejects the current bearer token, or the user signs out. Ending a session cancels its pending requests and unmounts its dashboard, including expense lists, archives, AI suggestions, draft inputs and microphone state. A new document with an opener discards credentials copied from that opener and clears its opener reference. Copies of a tab session share a random group ID. A sign-out marker keyed by that ID lets copies discard the session when shared storage is available. The marker contains an expiration timestamp, and the app removes expired markers at startup. Independent sign-ins use different groups. Hosted sessions renew with a server-issued Secure, HttpOnly, path-scoped SameSite cookie. Sign-out asks the server to revoke the bound session and reports when confirmation is unavailable. The access token remains tab-scoped. See the integration requirements for the hosted verification gates.
 
 ## Protected view and browser history
 
