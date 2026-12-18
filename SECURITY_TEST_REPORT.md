@@ -258,3 +258,7 @@ Lint and the Vite production and staging builds passed. The targeted Playwright 
 ### Phase 4 receipt and ledger verification
 
 All 109 Chromium and three focused Firefox tests passed, along with lint and both builds. Coverage includes preview and discard without writing, explicit edited save, duplicate submission, session switching, safe rendering, exact decimal preference, and loading older expenses without changing authoritative totals. Frontend tests used controlled API responses. No hosted application requests or production writes were made.
+
+### Phase 4 hosted evidence
+
+The exact CI run passed. Chromium matched the staged JavaScript hash, authenticated against Render, verified a synthetic receipt preview and discard, then used real keyed writes to check recovery after a lost response. The authoritative amount and ledger count stayed correct across pages on 1,001 synthetic expenses. The backend confirmed exact archive and XLSX totals. Live receipt extraction returned its safe fallback because a Groq key was unavailable.
