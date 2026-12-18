@@ -202,6 +202,43 @@ test('does not retry a failed mutation or clear the draft when the network fails
   expect(calls.filter((call) => call === 'GET /api/expenses')).toHaveLength(1);
 });
 
+test('reuses the create key after a committed response is lost and uses a fresh key after success', async ({ page, baseURL }) => {
+  const attempts = [];
+  const ledger = new Map();
+  await mockApi(page, baseURL, {
+    'GET /api/expenses': (route) => route.fulfill({ json: [...ledger.values()] }),
+    'POST /api/expenses': async (route) => {
+      const key = route.request().headers()['idempotency-key'];
+      attempts.push(key);
+      if (!ledger.has(key)) {
+        ledger.set(key, {
+          ...expense,
+          ...route.request().postDataJSON(),
+          id: 'saved-' + ledger.size,
+        });
+      }
+      if (attempts.length === 1) return route.abort('failed');
+      await route.fulfill({ json: ledger.get(key) });
+    },
+  });
+  await openDashboard(page);
+  await fillExpense(page);
+  const add = page.getByRole('button', { name: 'Add expense' });
+  await add.click();
+  await expect(page.getByRole('alert')).toContainText('retry the same expense');
+  expect(attempts).toHaveLength(1);
+  await add.click();
+  await expect(page.getByPlaceholder('What did you spend on?')).toHaveValue('');
+  await expect(page.getByText('Mock expense draft', { exact: true })).toHaveCount(1);
+  expect(attempts[0]).toMatch(/^[a-f0-9-]{36}$/);
+  expect(attempts[1]).toBe(attempts[0]);
+
+  await fillExpense(page);
+  await add.click();
+  await expect(page.getByText('Mock expense draft', { exact: true })).toHaveCount(2);
+  expect(attempts[2]).not.toBe(attempts[0]);
+});
+
 test('uses the existing multipart image contract and presents a safe upload error', async ({ page, baseURL }) => {
   const calls = await mockApi(page, baseURL, {
     'POST /api/expenses/from-screenshot': { status: 413, json: { message: internalMessage } },

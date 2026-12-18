@@ -34,7 +34,7 @@ The frontend client currently sends no query parameters. If the frontend later u
 
 Expense and archive lists accept up to 1000 rows, the backend's default page size. The frontend rejects malformed rows and duplicate record IDs before using a snapshot. It accepts finite amounts and legacy decimal strings, and supports missing dates and the legacy expense `date` alias. Record IDs must be safe opaque path segments. The frontend validates the fields it consumes and discards unused archive fields, including the owner and category breakdown.
 
-The dashboard serializes writes within a session and preserves the last validated data if a refresh fails. A confirmed write followed by a failed refresh is reported as a saved change. An ambiguous network or timeout failure prompts the user to check the ledger before retrying. Cross-tab and server-side idempotency would require a documented backend contract.
+The dashboard serializes writes within a session and preserves the last validated data if a refresh fails. A confirmed write followed by a failed refresh is reported as a saved change. For manual creation, an ambiguous network or timeout failure preserves the current draft and lets the user explicitly retry with the same Idempotency-Key. The backend must allow the header in CORS and deduplicate by account and key. A dashboard remount, new draft, or deletion of the original record falls outside this retry guarantee. Other ambiguous writes still prompt the user to check the ledger before retrying.
 
 ## Destructive action scope
 

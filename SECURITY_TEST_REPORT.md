@@ -250,3 +250,7 @@ The hosted run used Chromium and synthetic data. The December 18 review preserve
 - Hosted CI passed all steps for the exact frontend code commit. Synthetic Chromium verified the deployed asset, staging CSP, equal registration responses, protected ledger and exact CORS, cookie flags and no-store, real renewal, persistence through reload and server-side logout revocation before bearer expiry. Existing expense workflows were covered by the saved staging evidence and the current regression suite. Mandatory production release blockers remain pending: live Groq functionality with an isolated staging credential, alert delivery and log retention, and rollback across two known-good staging versions.
 - Redacted Gitleaks scans of the staged patch and both compiled artifacts found no leaks.
 [Hosted frontend CI](https://github.com/gitesh2005/AI-Expense-Tracker-Frontend/actions/runs/50241925625) · [Netlify staging record](https://app.netlify.com/projects/ai-expense-tracker-staging/deploys/6b24d640de89debed8bc468e)
+
+## Final Phase 4 manual-create checkpoint
+
+Lint and the Vite production and staging builds passed. The targeted Playwright API integration spec passed all 26 Chromium cases. The new test simulates a commit followed by a lost network response, verifies the explicit retry uses the same key and displays one row, then confirms a new successful submission uses a new key. The test uses mocked API responses. Hosted verification of the new frontend wiring remains pending.

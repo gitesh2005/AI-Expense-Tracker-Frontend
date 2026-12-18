@@ -472,6 +472,7 @@ function Dashboard({ session, initialExpenses }) {
   const recognitionRef = useRef(null);
   const capturingVoice = useRef(false);
   const mutationPending = useRef(false);
+  const pendingCreate = useRef(null);
   const receiptCheckPending = useRef(false);
   const readPending = useRef({ export: false, insight: false });
   const ledgerRevision = useRef(0);
@@ -644,7 +645,7 @@ function Dashboard({ session, initialExpenses }) {
     setSuggestion('');
   };
 
-  const performMutation = async (write, refresh, failureMessage, successMessage = '') => {
+  const performMutation = async (write, refresh, failureMessage, successMessage = '', retryCreate = false) => {
     if (mutationPending.current || signal.aborted || !checkSession(session)) {
       return;
     }
@@ -672,7 +673,9 @@ function Dashboard({ session, initialExpenses }) {
       } else if (['network', 'timeout', 'server'].includes(requestError?.kind)) {
         invalidateInsight();
         setDataOutOfDate(true);
-        const uncertain = 'The API did not confirm this change. Refresh your data before trying again.';
+        const uncertain = retryCreate
+          ? 'The API did not confirm this change. You can retry the same expense without editing it.'
+          : 'The API did not confirm this change. Refresh your data before trying again.';
         setError(typeof requestError.retryAt === 'number'
           ? `${getErrorMessage(requestError, failureMessage)} ${uncertain}` : uncertain);
       } else {
@@ -696,16 +699,25 @@ function Dashboard({ session, initialExpenses }) {
       return;
     }
 
+    // The normalized payload defines the draft. A lost response leaves its key available for an explicit retry.
+    const { description: draftDescription, amount: draftAmount } = expense;
+    if (pendingCreate.current?.description !== draftDescription || pendingCreate.current?.amount !== draftAmount) {
+      pendingCreate.current = { description: draftDescription, amount: draftAmount, key: crypto.randomUUID() };
+    }
+    const { key } = pendingCreate.current;
     setSubmitting(true);
     try {
       await performMutation(
-        () => createExpense(expense, signal),
+        () => createExpense(expense, signal, key),
         () => {
+          pendingCreate.current = null;
           setDescription('');
           setAmount('');
           return fetchExpenses();
         },
         'Failed to add expense. Please try again.',
+        '',
+        true,
       );
     } finally {
       setSubmitting(false);

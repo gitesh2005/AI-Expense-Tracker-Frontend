@@ -109,8 +109,12 @@ export async function listArchives(signal) {
 }
 
 // Confirm writes by their HTTP status. The dashboard reloads the validated account data.
-export function createExpense(expense, signal) {
-  return api.post('/expenses', expense, { signal, timeout: AI_TIMEOUT_MS });
+export function createExpense(expense, signal, requestKey) {
+  return api.post('/expenses', expense, {
+    signal,
+    timeout: AI_TIMEOUT_MS,
+    headers: { 'Idempotency-Key': requestKey },
+  });
 }
 
 export function deleteExpense(id, signal) {
