@@ -128,7 +128,8 @@ test('renders an extracted receipt description as text after reloading expenses'
   let uploadedExpense;
   await mockApi(page, baseURL, {
     'GET /api/expenses': () => ({ json: uploadedExpense ? [uploadedExpense] : [] }),
-    'POST /api/expenses/from-screenshot': () => {
+    'POST /api/expenses/receipt-preview': { json: { ...expense, description: extracted, expenseDate: '2026-03-04' } },
+    'POST /api/expenses': () => {
       uploadedExpense = { ...expense, description: extracted };
       return { json: uploadedExpense };
     },
@@ -141,7 +142,9 @@ test('renders an extracted receipt description as text after reloading expenses'
     mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==', 'base64'),
   });
-  await page.getByRole('button', { name: 'Send and save receipt' }).click();
+  await page.getByRole('button', { name: 'Extract receipt details' }).click();
+  await expect(page.getByLabel('Receipt description')).toHaveValue(extracted);
+  await page.getByRole('button', { name: 'Save receipt expense' }).click();
 
   await expect(page.locator('.exp-desc')).toHaveText(extracted);
   await expect(page.locator('[data-rendering-probe]')).toHaveCount(0);

@@ -100,7 +100,7 @@ for (const reportOnly of [true, false]) {
       'GET /api/expenses': { json: ledger },
       'GET /api/expenses/archives': { json: [{ id: 'july', monthLabel: 'July test snapshot', totalAmount: 50 }] },
       'GET /api/expenses/insights': { json: { suggestion: 'Test budget advice' } },
-      'POST /api/expenses/from-screenshot': { json: ledger[0] },
+      'POST /api/expenses/receipt-preview': { json: ledger[0] },
       'GET /api/expenses/export': { body: 'synthetic spreadsheet', contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
     };
     await page.route(apiOrigin + '/api/**', (route) => {
@@ -146,8 +146,9 @@ for (const reportOnly of [true, false]) {
 
     const receipt = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==', 'base64');
     await page.locator('input[type="file"]').setInputFiles({ name: 'receipt.png', mimeType: 'image/png', buffer: receipt });
-    await page.getByRole('button', { name: 'Send and save receipt' }).click();
-    await expect(page.getByText('Receipt expense saved. Review the details below.')).toBeVisible();
+    await page.getByRole('button', { name: 'Extract receipt details' }).click();
+    await expect(page.getByRole('form', { name: 'Review receipt' })).toBeVisible();
+    await page.getByRole('button', { name: 'Discard receipt draft' }).click();
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export Excel' }).click();
     expect((await download).suggestedFilename()).toMatch(/\.xlsx$/);

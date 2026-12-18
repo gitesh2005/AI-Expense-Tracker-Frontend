@@ -254,3 +254,7 @@ The hosted run used Chromium and synthetic data. The December 18 review preserve
 ## Final Phase 4 manual-create checkpoint
 
 Lint and the Vite production and staging builds passed. The targeted Playwright API integration spec passed all 26 Chromium cases. The new test simulates a commit followed by a lost network response, verifies the explicit retry uses the same key and displays one row, then confirms a new successful submission uses a new key. The test uses mocked API responses. Hosted verification of the new frontend wiring remains pending.
+
+### Phase 4 receipt and ledger verification
+
+All 109 Chromium and three focused Firefox tests passed, along with lint and both builds. Coverage includes preview and discard without writing, explicit edited save, duplicate submission, session switching, safe rendering, exact decimal preference, and loading older expenses without changing authoritative totals. Frontend tests used controlled API responses. No hosted application requests or production writes were made.

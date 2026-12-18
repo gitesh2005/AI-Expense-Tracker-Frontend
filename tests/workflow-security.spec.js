@@ -101,7 +101,7 @@ test('aborts a pending receipt on sign-out and ignores its late response after a
     const originalFetch = window.fetch.bind(window);
     window.receiptUploadAborted = false;
     window.fetch = (request, options) => {
-      if (request instanceof Request && new URL(request.url).pathname === '/api/expenses/from-screenshot') {
+      if (request instanceof Request && new URL(request.url).pathname === '/api/expenses/receipt-preview') {
         request.signal.addEventListener('abort', () => { window.receiptUploadAborted = true; }, { once: true });
       }
       return originalFetch(request, options);
@@ -113,7 +113,7 @@ test('aborts a pending receipt on sign-out and ignores its late response after a
   const receiptFinished = new Promise((resolve) => { responseAttempted = resolve; });
   const lateDescription = 'Late first-account receipt';
   const { calls, blockedOrigins } = await mockWorkflows(page, baseURL, {
-    'POST /api/expenses/from-screenshot': async (route) => {
+    'POST /api/expenses/receipt-preview': async (route) => {
       await receiptPending;
       try {
         await route.fulfill({ json: { ...firstExpense, id: 'late-receipt', description: lateDescription } });
@@ -127,9 +127,9 @@ test('aborts a pending receipt on sign-out and ignores its late response after a
   await page.goto('/');
   await enterDashboard(page, firstEmail);
   await page.locator('input[type="file"]').setInputFiles(receipt);
-  const upload = page.waitForRequest('**/api/expenses/from-screenshot');
+  const upload = page.waitForRequest('**/api/expenses/receipt-preview');
   try {
-    await page.getByRole('button', { name: 'Send and save receipt' }).click();
+    await page.getByRole('button', { name: 'Extract receipt details' }).click();
     await upload;
     await page.getByRole('button', { name: 'Sign out' }).click();
     await expect.poll(() => page.evaluate(() => window.receiptUploadAborted)).toBe(true);
@@ -142,10 +142,10 @@ test('aborts a pending receipt on sign-out and ignores its late response after a
   await expect(page.getByText(firstExpense.description)).toHaveCount(0);
   await expect(page.getByText(archive.monthLabel)).toHaveCount(0);
   await expect(page.getByText(lateDescription)).toHaveCount(0);
-  await expect(page.getByText('Receipt expense saved. Review the details below.')).toHaveCount(0);
+  await expect(page.getByRole('form', { name: 'Review receipt' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Confirm receipt upload' })).toHaveCount(0);
-  expect(calls.filter(({ key }) => key === 'POST /api/expenses/from-screenshot')).toEqual([
-    { key: 'POST /api/expenses/from-screenshot', email: firstEmail, hasAuthorization: true },
+  expect(calls.filter(({ key }) => key === 'POST /api/expenses/receipt-preview')).toEqual([
+    { key: 'POST /api/expenses/receipt-preview', email: firstEmail, hasAuthorization: true },
   ]);
   expect(calls.filter(({ key }) => key === 'GET /api/expenses').map(({ email }) => email)).toEqual([firstEmail, secondEmail]);
   expect(blockedOrigins).toEqual([]);

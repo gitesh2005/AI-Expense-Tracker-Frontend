@@ -76,7 +76,7 @@ test('bypasses a populated browser HTTP cache and keeps account data out of stor
     const secondDefault = await readNormally();
     const expenseApiPath = '/src/api/expenseApi.js';
     const { listExpenses } = await import(expenseApiPath);
-    const fresh = (await listExpenses())[0].description;
+    const fresh = (await listExpenses()).rows[0].description;
     const thirdDefault = await readNormally();
     return { firstDefault, secondDefault, fresh, thirdDefault, options: window.mockPrivacyRequests };
   });

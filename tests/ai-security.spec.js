@@ -44,9 +44,12 @@ test('requires receipt confirmation, sends one upload, and presents checked deta
   let saved = false;
   const calls = await openDashboard(page, {
     'GET /api/expenses': (route) => route.fulfill({ json: saved ? [expense, receiptResult] : [expense] }),
-    'POST /api/expenses/from-screenshot': (route) => {
-      saved = true;
+    'POST /api/expenses/receipt-preview': (route) => {
       return route.fulfill({ json: receiptResult });
+    },
+    'POST /api/expenses': (route) => {
+      saved = true;
+      return route.fulfill({ json: { ...receiptResult, ...route.request().postDataJSON() } });
     },
   });
   const description = page.getByRole('textbox', { name: 'Expense description' });
@@ -58,25 +61,45 @@ test('requires receipt confirmation, sends one upload, and presents checked deta
   await fileInput.setInputFiles(file);
   const confirmation = page.getByRole('region', { name: 'Confirm receipt upload' });
   await expect(confirmation).toContainText('mock-receipt.png');
-  await expect(confirmation).toContainText('saves an expense');
-  expect(calls).not.toContain('POST /api/expenses/from-screenshot');
+  await expect(confirmation).toContainText('before saving');
+  expect(calls).not.toContain('POST /api/expenses/receipt-preview');
   await confirmation.getByRole('button', { name: 'Cancel receipt' }).click();
   await expect(confirmation).toHaveCount(0);
-  expect(calls).not.toContain('POST /api/expenses/from-screenshot');
+  expect(calls).not.toContain('POST /api/expenses/receipt-preview');
 
   await fileInput.setInputFiles(file);
-  await confirmation.getByRole('button', { name: 'Send and save receipt' }).evaluate((button) => {
+  await confirmation.getByRole('button', { name: 'Extract receipt details' }).evaluate((button) => {
     button.click();
     button.click();
   });
-  const review = page.getByRole('status').filter({ hasText: 'Receipt expense saved' });
-  await expect(review).toContainText(receiptResult.description);
-  await expect(review).toContainText('₹12.34');
-  await expect(review).toContainText('2026-03-04');
+  const review = page.getByRole('form', { name: 'Review receipt' });
+  await expect(review.getByLabel('Receipt description')).toHaveValue(receiptResult.description);
+  await expect(review.getByLabel('Receipt amount (₹)')).toHaveValue('12.34');
+  await expect(review.getByLabel('Receipt date')).toHaveValue('2026-03-04');
+  expect(calls).not.toContain('POST /api/expenses');
+  await review.getByLabel('Receipt amount (₹)').fill('9.99');
+  const write = page.waitForRequest((request) => request.method() === 'POST' && new URL(request.url()).pathname === '/api/expenses');
+  await review.getByRole('button', { name: 'Save receipt expense' }).evaluate((button) => {
+    button.click();
+    button.click();
+  });
+  const request = await write;
+  expect(request.postDataJSON()).toEqual({ description: receiptResult.description, amount: 9.99, expenseDate: '2026-03-04' });
+  expect(request.headers()['idempotency-key']).toBeTruthy();
+  await expect(page.getByText('Receipt expense saved.', { exact: true })).toBeVisible();
   await expect(page.locator('[data-receipt-probe]')).toHaveCount(0);
   await expect(description).toHaveValue('Keep this manual description');
   await expect(amount).toHaveValue('25.00');
-  expect(calls.filter((call) => call === 'POST /api/expenses/from-screenshot')).toHaveLength(1);
+  expect(calls.filter((call) => call === 'POST /api/expenses/receipt-preview')).toHaveLength(1);
+  expect(calls.filter((call) => call === 'POST /api/expenses')).toHaveLength(1);
+});
+
+test('discarding extracted details does not create an expense', async ({ page }) => {
+  const calls = await openDashboard(page, { 'POST /api/expenses/receipt-preview': { json: receiptResult } });
+  await page.locator('input[type="file"]').setInputFiles(file);
+  await page.getByRole('button', { name: 'Extract receipt details' }).click();
+  await page.getByRole('button', { name: 'Discard receipt draft' }).click();
+  await expect(page.getByRole('form', { name: 'Review receipt' })).toHaveCount(0);
   expect(calls).not.toContain('POST /api/expenses');
 });
 
@@ -84,16 +107,18 @@ for (const [label, unexpected] of [
   ['negative amount', { amount: -2 }],
   ['fractional paise', { amount: 0.011 }],
   ['invalid date', { expenseDate: '2026-02-30' }],
-  ['unsupported category', { category: 'Mock private provider response' }],
+  ['missing description', { description: null }],
 ]) {
   test(`does not display an unchecked receipt result with ${label} or retry a confirmed write`, async ({ page }) => {
-    const calls = await openDashboard(page, { 'POST /api/expenses/from-screenshot': { json: { ...receiptResult, ...unexpected } } });
+    const calls = await openDashboard(page, { 'POST /api/expenses/receipt-preview': { json: { ...receiptResult, ...unexpected } } });
     await page.locator('input[type="file"]').setInputFiles(file);
-    await page.getByRole('button', { name: 'Send and save receipt' }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Check Recent expenses' })).toBeVisible();
+    await page.getByRole('button', { name: 'Extract receipt details' }).click();
+    await expect(page.getByRole('alert')).toContainText('unreadable');
+    await expect(page.getByRole('form', { name: 'Review receipt' })).toHaveCount(0);
+    expect(calls).not.toContain('POST /api/expenses');
     await expect(page.getByText(receiptResult.description)).toHaveCount(0);
     await expect(page.getByText('Mock private provider response')).toHaveCount(0);
-    expect(calls.filter((call) => call === 'POST /api/expenses/from-screenshot')).toHaveLength(1);
+    expect(calls.filter((call) => call === 'POST /api/expenses/receipt-preview')).toHaveLength(1);
   });
 }
 
@@ -183,7 +208,7 @@ for (const [label, type, name] of [
   ['WebP', 'image/webp', 'receipt.webp'],
 ]) {
   test('validates a real ' + label + ' and sends it as one multipart image after confirmation', async ({ page }) => {
-    const calls = await openDashboard(page, { 'POST /api/expenses/from-screenshot': { json: receiptResult } });
+    const calls = await openDashboard(page, { 'POST /api/expenses/receipt-preview': { json: receiptResult } });
     const image = await page.evaluate((mimeType) => {
       const canvas = document.createElement('canvas');
       canvas.width = 32;
@@ -197,14 +222,14 @@ for (const [label, type, name] of [
     await page.locator('input[type="file"]').setInputFiles({
       name, mimeType: type, buffer: Buffer.from(image.split(',')[1], 'base64'),
     });
-    const confirm = page.getByRole('button', { name: 'Send and save receipt' });
+    const confirm = page.getByRole('button', { name: 'Extract receipt details' });
     await expect(confirm).toBeVisible();
-    expect(calls).not.toContain('POST /api/expenses/from-screenshot');
-    const request = page.waitForRequest('**/api/expenses/from-screenshot');
+    expect(calls).not.toContain('POST /api/expenses/receipt-preview');
+    const request = page.waitForRequest('**/api/expenses/receipt-preview');
     await confirm.click();
     expect((await request).postDataBuffer().includes(Buffer.from('name="image"; filename="' + name + '"'))).toBe(true);
-    await expect(page.getByText('Receipt expense saved. Review the details below.')).toBeVisible();
-    expect(calls.filter((call) => call === 'POST /api/expenses/from-screenshot')).toHaveLength(1);
+    await expect(page.getByRole('form', { name: 'Review receipt' })).toBeVisible();
+    expect(calls.filter((call) => call === 'POST /api/expenses/receipt-preview')).toHaveLength(1);
   });
 }
 
@@ -231,7 +256,7 @@ for (const { label, changes, message } of [
     await page.locator('input[type="file"]').setInputFiles({ ...file, ...changes });
     await expect(page.getByRole('alert')).toContainText(message);
     await expect(page.getByRole('region', { name: 'Confirm receipt upload' })).toHaveCount(0);
-    expect(calls).not.toContain('POST /api/expenses/from-screenshot');
+    expect(calls).not.toContain('POST /api/expenses/receipt-preview');
   });
 }
 
@@ -250,7 +275,7 @@ test('blocks multiple files and clears the previously staged receipt', async ({ 
   });
   await expect(page.getByRole('alert')).toContainText('one receipt image at a time');
   await expect(confirmation).toHaveCount(0);
-  expect(calls).not.toContain('POST /api/expenses/from-screenshot');
+  expect(calls).not.toContain('POST /api/expenses/receipt-preview');
 });
 
 test('discards a receipt if validation completes after sign-out and releases its bitmap', async ({ page }) => {
@@ -277,5 +302,5 @@ test('discards a receipt if validation completes after sign-out and releases its
   await expect.poll(() => page.evaluate(() => window.receiptBitmapClosed)).toBe(true);
   await expect(page.getByRole('textbox', { name: 'Email address' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Confirm receipt upload' })).toHaveCount(0);
-  expect(calls).not.toContain('POST /api/expenses/from-screenshot');
+  expect(calls).not.toContain('POST /api/expenses/receipt-preview');
 });

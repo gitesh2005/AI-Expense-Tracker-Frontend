@@ -18,7 +18,7 @@ import {
 } from './api/authStorage';
 import {
   archiveExpenses, authenticate, createExpense, deleteArchive, deleteExpense,
-  downloadExpenses, getInsight, listArchives, listExpenses, updateCategory, uploadScreenshot,
+  downloadExpenses, getInsight, listArchives, listExpenses, updateCategory, previewScreenshot,
 } from './api/expenseApi';
 import {
   averagePaise, EXPENSE_CATEGORIES, EXPENSE_DESCRIPTION_LIMIT, formatMoney, validateExpense,
@@ -446,7 +446,11 @@ function SessionGate({ session }) {
 }
 
 function Dashboard({ session, initialExpenses }) {
-  const [expenses, setExpenses] = useState(initialExpenses);
+  const [ledger, setLedger] = useState(initialExpenses);
+  const { rows: expenses, summary, nextCursor } = ledger;
+  const [loadingMore, setLoadingMore] = useState(false);
+  const ledgerRequest = useRef(0);
+  const morePending = useRef(false);
   const [archives, setArchives] = useState([]);
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
@@ -473,6 +477,7 @@ function Dashboard({ session, initialExpenses }) {
   const capturingVoice = useRef(false);
   const mutationPending = useRef(false);
   const pendingCreate = useRef(null);
+  const pendingReceiptCreate = useRef(null);
   const receiptCheckPending = useRef(false);
   const readPending = useRef({ export: false, insight: false });
   const ledgerRevision = useRef(0);
@@ -480,11 +485,31 @@ function Dashboard({ session, initialExpenses }) {
   const { signal } = session.controller;
 
   const fetchExpenses = useCallback(async () => {
+    const revision = ++ledgerRequest.current;
     const records = await listExpenses(signal);
-    if (!signal.aborted && checkSession(session)) {
-      setExpenses(records);
-    }
+    if (revision === ledgerRequest.current && checkSession(session)) setLedger(records);
   }, [session, signal]);
+
+  const loadMore = async () => {
+    if (!nextCursor || morePending.current || mutationPending.current) return;
+    const revision = ledgerRequest.current;
+    morePending.current = true;
+    setLoadingMore(true);
+    try {
+      const page = await listExpenses(signal, nextCursor);
+      if (revision !== ledgerRequest.current || !checkSession(session)) return;
+      const seen = new Set(expenses.map(({ id }) => id));
+      setLedger({ rows: [...expenses, ...page.rows.filter(({ id }) => !seen.has(id))],
+        summary, nextCursor: page.nextCursor });
+    } catch (requestError) {
+      if (revision === ledgerRequest.current && checkSession(session)) {
+        setError(getErrorMessage(requestError, 'Could not load more expenses.'));
+      }
+    } finally {
+      morePending.current = false;
+      if (!signal.aborted) setLoadingMore(false);
+    }
+  };
 
   const fetchArchives = useCallback(async () => {
     const request = ++archiveRead.current;
@@ -580,11 +605,11 @@ function Dashboard({ session, initialExpenses }) {
   const metrics = useMemo(() => {
     const now = new Date();
     const currentKey = monthKey(now);
-    const categoryTotals = new Map();
-    const monthlyTotals = new Map();
-    let totalSpent = 0n;
+    const categoryTotals = summary?.categories ?? new Map();
+    const monthlyTotals = summary?.months ?? new Map();
+    let totalSpent = summary?.total ?? 0n;
 
-    expenses.forEach((expense) => {
+    if (!summary) expenses.forEach((expense) => {
       const value = expense.amountPaise;
       const category = displayText(expense.category, 'Other');
       categoryTotals.set(category, (categoryTotals.get(category) ?? 0n) + value);
@@ -616,9 +641,9 @@ function Dashboard({ session, initialExpenses }) {
       monthlyData,
       topCategory,
       totalSpent,
-      averageTransaction: averagePaise(totalSpent, expenses.length),
+      averageTransaction: summary?.average ?? averagePaise(totalSpent, expenses.length),
     };
-  }, [expenses]);
+  }, [expenses, summary]);
 
   const handleMicClick = () => {
     if (!recognitionRef.current) {
@@ -659,7 +684,6 @@ function Dashboard({ session, initialExpenses }) {
       confirmed = true;
       if (!signal.aborted && checkSession(session)) {
         invalidateInsight();
-        setReceiptReview(null);
         await refresh(result);
         if (!signal.aborted && checkSession(session)) setMutationNotice(successMessage);
       }
@@ -763,6 +787,7 @@ function Dashboard({ session, initialExpenses }) {
     }
     setPendingReceipt(null);
     setReceiptReview(null);
+    pendingReceiptCreate.current = null;
     if (count !== 1) {
       setError('Choose one receipt image at a time.');
       return;
@@ -786,21 +811,52 @@ function Dashboard({ session, initialExpenses }) {
     if (!pendingReceipt || receiptCheckPending.current || mutationPending.current || signal.aborted || !checkSession(session)) {
       return;
     }
-    const file = pendingReceipt;
-    setPendingReceipt(null);
+    mutationPending.current = true;
+    setWriting(true);
     setUploadingScreenshot(true);
+    setError(null);
     try {
-      await performMutation(
-        () => uploadScreenshot(file, signal),
-        (receipt) => {
-          setReceiptReview({ receipt });
-          return fetchExpenses();
-        },
-        'Could not process the receipt. Try again or enter the expense manually.',
-      );
+      const receipt = await previewScreenshot(pendingReceipt, signal);
+      if (checkSession(session)) {
+        setPendingReceipt(null);
+        setReceiptReview(receipt);
+      }
+    } catch (requestError) {
+      if (checkSession(session)) {
+        setError(getErrorMessage(requestError, 'Could not process the receipt. Try again or enter the expense manually.'));
+      }
     } finally {
+      mutationPending.current = false;
+      setWriting(false);
       setUploadingScreenshot(false);
     }
+  };
+
+  const saveReceipt = (event) => {
+    event.preventDefault();
+    if (!receiptReview || mutationPending.current) return;
+    const { expense, errors } = validateExpense(receiptReview.description, receiptReview.amount);
+    if (!expense) {
+      setError(errors.description || errors.amount);
+      return;
+    }
+    const payload = { ...expense, expenseDate: receiptReview.expenseDate };
+    const draft = JSON.stringify(payload);
+    if (pendingReceiptCreate.current?.draft !== draft) {
+      pendingReceiptCreate.current = { draft, key: crypto.randomUUID() };
+    }
+    const { key } = pendingReceiptCreate.current;
+    void performMutation(
+      () => createExpense(payload, signal, key),
+      () => {
+        setReceiptReview(null);
+        pendingReceiptCreate.current = null;
+        return fetchExpenses();
+      },
+      'Could not save the receipt expense.',
+      'Receipt expense saved.',
+      true,
+    );
   };
 
   const handleCategoryChange = (id, category) => performMutation(
@@ -882,7 +938,7 @@ function Dashboard({ session, initialExpenses }) {
     }
   };
 
-  const recentExpenses = [...expenses].reverse();
+  const recentExpenses = summary ? expenses : [...expenses].reverse();
   const maxMonthlyValue = Math.max(...metrics.monthlyData.map((item) => Number(item.amountPaise)), 1);
   const userEmail = displayText(session.email, 'Your account');
   let dataStatus = '● Data is up to date';
@@ -1093,24 +1149,36 @@ function Dashboard({ session, initialExpenses }) {
           {pendingReceipt && (
             <section className="notice-box" aria-label="Confirm receipt upload">
               <strong>{pendingReceipt.name}</strong>
-              <p>The backend sends this image to its AI provider and saves an expense if extraction succeeds. Check that it shows only the information needed for this expense.</p>
+              <p>The backend sends the image to its AI provider to extract a draft. Review the draft before saving. Check that the image shows only the information needed for this expense.</p>
               <div className="notice-actions">
-                <button type="button" className="ghost-button" disabled={writing} onClick={handleScreenshotUpload}>Send and save receipt</button>
+                <button type="button" className="ghost-button" disabled={writing} onClick={handleScreenshotUpload}>Extract receipt details</button>
                 <button type="button" className="ghost-button" onClick={() => setPendingReceipt(null)}>Cancel receipt</button>
               </div>
             </section>
           )}
           {receiptReview && (
-            <div className="notice-box" role="status">
-              {receiptReview.receipt ? (
-                <>
-                  <strong>Receipt expense saved. Review the details below.</strong>
-                  <p>{receiptReview.receipt.description} · {formatMoney(receiptReview.receipt.amountPaise)} · {receiptReview.receipt.category}</p>
-                  <p><time dateTime={receiptReview.receipt.expenseDate}>{receiptReview.receipt.expenseDate}</time></p>
-                  <p>Change the category in Recent expenses. If the amount or description is wrong, remove the entry and add it manually.</p>
-                </>
-              ) : <p>The API reported that it saved the receipt expense. Check Recent expenses before sending it again.</p>}
-            </div>
+            <form className="notice-box expense-form" aria-label="Review receipt" onSubmit={saveReceipt}>
+              <label>
+                Receipt description
+                <input maxLength={200} value={receiptReview.description} disabled={writing}
+                  onChange={(event) => setReceiptReview({ ...receiptReview, description: event.target.value })} />
+              </label>
+              <label>
+                Receipt amount (₹)
+                <input inputMode="decimal" maxLength={32} value={receiptReview.amount} disabled={writing}
+                  onChange={(event) => setReceiptReview({ ...receiptReview, amount: event.target.value })} />
+              </label>
+              <label>
+                Receipt date
+                <input type="date" required min="0001-01-01" max="9999-12-31" value={receiptReview.expenseDate} disabled={writing}
+                  onChange={(event) => setReceiptReview({ ...receiptReview, expenseDate: event.target.value })} />
+              </label>
+              <button type="submit" className="primary-button" disabled={writing}>Save receipt expense</button>
+              <button type="button" className="ghost-button" disabled={writing} onClick={() => {
+                setReceiptReview(null);
+                pendingReceiptCreate.current = null;
+              }}>Discard receipt draft</button>
+            </form>
           )}
         </section>
 
@@ -1129,7 +1197,7 @@ function Dashboard({ session, initialExpenses }) {
           <article className="panel list-box">
             <div className="panel-heading">
               <div><p className="eyebrow">Your activity</p><h2>Recent expenses</h2></div>
-              <span className="panel-caption">{expenses.length} total</span>
+              <span className="panel-caption">{summary ? summary.count + ' total' : expenses.length + ' shown'}</span>
             </div>
             {recentExpenses.length === 0 ? <p className="empty-text">No expenses yet. Your latest activity will show up here.</p> : (
               <ul className="expense-list">
@@ -1153,6 +1221,9 @@ function Dashboard({ session, initialExpenses }) {
                 })}
               </ul>
             )}
+            {nextCursor && <button type="button" className="ghost-button" onClick={() => void loadMore()} disabled={writing || loadingMore}>
+              {loadingMore ? 'Loading expenses…' : 'Load older expenses'}
+            </button>}
           </article>
 
           <article className="panel archive-box">

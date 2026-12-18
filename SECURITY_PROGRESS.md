@@ -131,3 +131,7 @@ GitHub verified frontend code commit `45787b6a1db62cd7b978f591f5f91cd66ef13e7d` 
 **Status: IN PROGRESS.** Phase 3 evidence commits and both hosted CI runs were verified. The manual expense form now keeps one opaque create key for its current normalized draft and reuses it on an explicit retry after a lost response. An intentionally new submission after confirmation uses a fresh key. No draft data or request keys were added to browser storage. Coordinated deployment with the idempotent backend and hosted verification remain pending.
 
 The next implementation is non-mutating receipt extraction and editable preview, using the same keyed create flow for confirmation. Durable retry boundaries, stable ledger pagination, authoritative totals, and decimal, archive and export regressions remain pending. Live Groq, alert delivery and log retention, and rollback rehearsal remain mandatory production release blockers.
+
+### Phase 4 implementation checkpoint
+
+Receipt extraction opens an editable unsaved draft. Confirming saves through the existing keyed create route. The ledger uses a stable cursor and full-account server totals. The frontend passed 109 Chromium tests, three Firefox tests, lint, and both builds. The matching backend passed 101 tests. Manual pushes and paired hosted verification are pending. Resume by checking exact CI, then obtain approval for isolated synthetic staging verification. Phase 5 requires separate approval.

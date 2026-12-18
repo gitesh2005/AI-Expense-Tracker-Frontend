@@ -21,7 +21,7 @@ export function toPaise(value) {
   const [, sign, whole, fraction = '', exponent = '0'] = match;
   const digits = whole + fraction;
   const boundary = whole.length + Number(exponent) + 2;
-  if (!Number.isSafeInteger(boundary) || boundary > 40) {
+  if (!Number.isSafeInteger(boundary) || boundary > 64) {
     return null;
   }
   if (boundary < 0) {

@@ -50,8 +50,8 @@ The dashboard sums the currently loaded expense list in integer paise and format
 
 - Manual expense creation sends the entered description and amount to the existing endpoint. Spring Boot uses the description for AI categorization and constrains the resulting category. The browser preserves the entered amount and description. There is no standalone AI drafting route in the reviewed contract.
 - `GET /api/expenses/insights` requests advice using aggregate category totals. The response field is `suggestion`. The browser shows validated text, maps the known service fallback to a local error, and discards late results after a ledger change. The backend must keep provider diagnostics and internal instructions out of successful responses and document its provider retention policy.
-- `POST /api/expenses/from-screenshot` sends one multipart `image` after confirmation. The backend sends the image to its AI provider, assigns a date and category, and creates the expense in the same request. The frontend validates the saved response and refreshes the ledger. A 2xx with unusable review data prompts the user to check the ledger before sending again.
-- An editable preview before saving requires a separately approved non-mutating extraction operation with authorization, rate limits, file validation, and data-handling controls. The user can then confirm or correct the draft before using the existing create endpoint. The category is editable today after saving. Correcting the saved amount or description uses deletion and manual re-entry.
+- `POST /api/expenses/receipt-preview` accepts one multipart `image` after upload confirmation. The backend returns a draft without writing to the ledger. The user edits description, amount and date, and explicit save creates a record through `POST /api/expenses` with an `Idempotency-Key`.
+- `GET /api/expenses` with `X-Expense-Ledger: 1` returns an owner-scoped page and authoritative initial totals. Follow the opaque cursor in `X-Ledger-Cursor`. Exact decimal strings avoid JSON number rounding. The candidate API must allow these headers through CORS.
 
 ## Hosted session verification
 

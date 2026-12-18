@@ -13,7 +13,7 @@ const AUTH_TIMEOUT_MS = 60_000;
 const AI_TIMEOUT_MS = 45_000;
 const RECEIPT_TIMEOUT_MS = 75_000;
 const BULK_TIMEOUT_MS = 45_000;
-const RECEIPT_AMOUNT = /^\d{1,12}(?:\.\d{1,2})?$/;
+const RECEIPT_AMOUNT = /^\d{1,10}(?:\.\d{1,2})?$/;
 const INSIGHT_FALLBACK = 'Unable to generate suggestion right now.';
 const MODEL_ROLE_PREFIX = /(?:^|\n)[ \t]*(?:<\|(?:system|developer|im_start|start_header_id)\|>|(?:system|developer)(?:[ \t]+(?:prompt|message|instructions?))?[ \t]*:)/i;
 const STACK_TRACE = /(?:^|\n)[ \t]*(?:Caused by:[ \t]*)?[\w.$]*(?:Error|Exception):[^\n]*\n[ \t]+at[ \t]+/;
@@ -63,7 +63,7 @@ function readExpense(row) {
     id: recordId(row.id),
     description: row.description,
     category: row.category ?? 'Other',
-    amountPaise: readMoney(row.amount),
+    amountPaise: row.amountExact === undefined ? readMoney(row.amount) : summaryAmount(row.amountExact),
     expenseDate: readDate(row.expenseDate ?? row.date),
   };
 }
@@ -72,7 +72,8 @@ function readArchive(row) {
   if (typeof row?.monthLabel !== 'string') {
     throw invalidResponse();
   }
-  return { id: recordId(row.id), monthLabel: row.monthLabel, totalPaise: readMoney(row.totalAmount) };
+  const totalPaise = row.totalAmountExact === undefined ? readMoney(row.totalAmount) : summaryAmount(row.totalAmountExact);
+  return { id: recordId(row.id), monthLabel: row.monthLabel, totalPaise };
 }
 
 function readList(value, readRow) {
@@ -98,9 +99,43 @@ export async function authenticate(mode, credentials, signal) {
   return { token: data.token, user: { email: data.user.email } };
 }
 
-export async function listExpenses(signal) {
-  const { data } = await api.get('/expenses', { signal });
-  return readList(data, readExpense);
+function summaryAmount(value) {
+  if (typeof value !== 'string' || value.length > 62 || !DECIMAL.test(value)) throw invalidResponse();
+  const paise = toPaise(value);
+  if (paise === null) throw invalidResponse();
+  return paise;
+}
+
+function summaryTotals(value, max, validKey) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalidResponse();
+  const entries = Object.entries(value);
+  if (entries.length > max || entries.some(([key]) => !validKey(key))) throw invalidResponse();
+  return new Map(entries.map(([key, amount]) => [key, summaryAmount(amount)]));
+}
+
+export async function listExpenses(signal, cursor) {
+  const headers = { 'X-Expense-Ledger': '1', ...(cursor ? { 'X-Ledger-Cursor': cursor } : {}) };
+  const { data } = await api.get('/expenses', { headers, signal });
+  if (!cursor && Array.isArray(data)) {
+    return { rows: readList(data, readExpense), summary: null, nextCursor: null };
+  }
+  if (data?.nextCursor !== null && (typeof data?.nextCursor !== 'string'
+      || !/^(?:none|-?\d{1,16})\.[os]\.[A-Za-z0-9_-]{1,128}$/.test(data.nextCursor))) {
+    throw invalidResponse();
+  }
+  const rows = readList(data.expenses, readExpense);
+  if (data.nextCursor && (!rows.length || data.nextCursor === cursor)) throw invalidResponse();
+  if (cursor) return { rows, summary: null, nextCursor: data.nextCursor };
+  const summary = data.summary;
+  if (!Number.isSafeInteger(summary?.count) || summary.count < rows.length) throw invalidResponse();
+  return {
+    rows, nextCursor: data.nextCursor,
+    summary: {
+      count: summary.count, total: summaryAmount(summary.total), average: summaryAmount(summary.average),
+      categories: summaryTotals(summary.categories, 7, (key) => EXPENSE_CATEGORIES.includes(key)),
+      months: summaryTotals(summary.months, 8, (key) => /^\d{4}-(?:0[1-9]|1[0-2])$/.test(key)),
+    },
+  };
 }
 
 export async function listArchives(signal) {
@@ -125,27 +160,18 @@ export function deleteArchive(id, signal) {
   return api.delete(`/expenses/archives/${recordId(id)}`, { signal });
 }
 
-export async function uploadScreenshot(image, signal) {
+export async function previewScreenshot(image, signal) {
   const formData = new FormData();
   formData.append('image', image);
-  const { data } = await api.post('/expenses/from-screenshot', formData, { signal, timeout: RECEIPT_TIMEOUT_MS });
-  try {
-    const receipt = readExpense(data);
-    const decimal = String(data.amount);
-    if (!receipt.description.trim() || receipt.description.length > EXPENSE_DESCRIPTION_LIMIT
-      || !EXPENSE_CATEGORIES.includes(data.category) || !receipt.expenseDate
-      || !RECEIPT_AMOUNT.test(decimal) || decimal.replace('.', '').replace(/^0+/, '').length > 12
-      || receipt.amountPaise <= 0n) {
-      return null;
-    }
-    return receipt;
-  } catch (error) {
-    if (error instanceof ApiError) {
-      // A 2xx response can follow a write even if its body cannot be used for review.
-      return null;
-    }
-    throw error;
+  const { data } = await api.post('/expenses/receipt-preview', formData, { signal, timeout: RECEIPT_TIMEOUT_MS });
+  const date = readDate(data?.expenseDate);
+  const amount = String(data?.amount);
+  if (typeof data?.description !== 'string' || !data.description.trim()
+    || data.description.length > EXPENSE_DESCRIPTION_LIMIT || !date
+    || !RECEIPT_AMOUNT.test(amount) || Number(amount) <= 0) {
+    throw invalidResponse('The API returned unreadable receipt details.');
   }
+  return { description: data.description, amount, expenseDate: date };
 }
 
 export function updateCategory(id, category, signal) {

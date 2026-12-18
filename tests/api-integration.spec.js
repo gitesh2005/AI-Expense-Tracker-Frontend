@@ -51,6 +51,35 @@ async function fillExpense(page) {
   await page.getByRole('textbox', { name: 'Amount (₹)' }).fill('4.50');
 }
 
+test('uses authoritative totals across pages and keeps the cursor outside the URL', async ({ page, baseURL }) => {
+  const requests = [];
+  await mockApi(page, baseURL, {
+    'GET /api/expenses': (route) => {
+      const request = route.request();
+      const cursor = request.headers()['x-ledger-cursor'];
+      requests.push({ url: request.url(), cursor, ledger: request.headers()['x-expense-ledger'] });
+      return route.fulfill({ json: cursor
+        ? { expenses: [{ ...expense, id: 'older', description: 'Older saved expense' }], nextCursor: null, summary: null }
+        : {
+          expenses: [{ ...expense, amount: 2, amountExact: '12.45' }], nextCursor: 'none.s.expense-one',
+          summary: { count: 1002, total: '1500.03', average: '1.50', categories: { Food: '1500.03' }, months: {} },
+        } });
+    },
+  });
+  await openDashboard(page);
+  await expect(page.getByText('1,002 total', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('1002 total', { exact: true })).toBeVisible();
+  await expect(page.locator('.exp-amount')).toHaveText('₹12.45');
+  await expect(page.getByText('₹1,500.03', { exact: true }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Load older expenses' }).click();
+  await expect(page.getByText('Older saved expense')).toBeVisible();
+  await expect(page.getByText('₹1,500.03', { exact: true }).first()).toBeVisible();
+  expect(requests.map(({ cursor, ledger }) => ({ cursor, ledger }))).toEqual([
+    { cursor: undefined, ledger: '1' }, { cursor: 'none.s.expense-one', ledger: '1' },
+  ]);
+  expect(requests.every(({ url }) => !new URL(url).search)).toBe(true);
+});
+
 test('maps backend statuses to safe notices and keeps a forbidden session signed in', async ({ page, baseURL }) => {
   let status;
   const expected = [
@@ -241,21 +270,21 @@ test('reuses the create key after a committed response is lost and uses a fresh 
 
 test('uses the existing multipart image contract and presents a safe upload error', async ({ page, baseURL }) => {
   const calls = await mockApi(page, baseURL, {
-    'POST /api/expenses/from-screenshot': { status: 413, json: { message: internalMessage } },
+    'POST /api/expenses/receipt-preview': { status: 413, json: { message: internalMessage } },
   });
   await openDashboard(page);
-  const upload = page.waitForRequest('**/api/expenses/from-screenshot');
+  const upload = page.waitForRequest('**/api/expenses/receipt-preview');
   await page.locator('input[type="file"]').setInputFiles({
     name: 'receipt.png',
     mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==', 'base64'),
   });
-  await page.getByRole('button', { name: 'Send and save receipt' }).click();
+  await page.getByRole('button', { name: 'Extract receipt details' }).click();
   const request = await upload;
   expect(request.headers()['content-type']).toMatch(/^multipart\/form-data;\s*boundary=/i);
   expect(request.postDataBuffer().includes(Buffer.from('name="image"; filename="receipt.png"'))).toBe(true);
   await expect(page.getByRole('alert')).toContainText('The request is too large.');
-  expect(calls.filter((call) => call === 'POST /api/expenses/from-screenshot')).toHaveLength(1);
+  expect(calls.filter((call) => call === 'POST /api/expenses/receipt-preview')).toHaveLength(1);
 });
 
 test('rejects with a safe application error without retaining the backend body or request config', async ({ page, baseURL }) => {
