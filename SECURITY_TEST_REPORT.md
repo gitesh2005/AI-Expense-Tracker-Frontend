@@ -232,3 +232,12 @@ The first artifact comparison found that the independently built Playwright fixt
 | `_headers` | `d56cc7931f48faef71c0f5d4d135136cae0a67dc2bee80f551deb985ca60a9ea` |
 
 The end-to-end browser tests used mocked HTTP responses. Live checks sent no credentials and performed no writes. Authenticated release-candidate integration, live authenticated response headers and hosted enforcement of the new policy still require verification. The checks performed locally and on the pre-candidate hosted CI run do not substitute for that release gate.
+
+
+## Final Phase 2 hosted integration evidence
+
+Exact checkpoint `a04048e91abd30e380b39817242fed07b40a1e8f` passed every step of the hosted frontend workflow, including dependency and secret scans, lint, Chromium, focused Firefox, package headers and the build. [GitHub Actions](https://github.com/gitesh2005/AI-Expense-Tracker-Frontend/actions/runs/50028977916)
+
+The published staging JavaScript matched the tested SHA-256 `fafc36569475d9a28a9de40ecef8a4b29121cf6c1c04c24348f84236d57f7e81`. The saved logs record eight passing browser checkpoints and one separate passing API checkpoint against the isolated staging stack. Coverage included CSP, CORS, no-store, sign-in, tab-scoped sessions, actual server expiry, two-account isolation, exact amounts, expense and archive workflows, XLSX export, rate-limit headers, idempotent manual-create replay, and safe receipt fallback without a write. [Staging Netlify deploy](https://app.netlify.com/projects/ai-expense-tracker-staging/deploys/6b23b38e13a39b0259ae081c)
+
+The hosted run used Chromium and synthetic data. The December 18 review preserved existing evidence without repeating the run. Live Groq success, alert delivery and retention, and rollback remain outside that evidence.
