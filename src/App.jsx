@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Cell,
   Legend,
@@ -8,47 +9,59 @@ import {
   Tooltip,
 } from 'recharts';
 
-import api from './api/axiosConfig';
-import { clearStoredAuth, getStoredAuth, saveStoredAuth } from './api/authStorage';
+import { getErrorMessage } from './api/apiErrors';
+import { ensureFreshSession, signOutSession } from './api/browserAuth';
+import { revokeDirectAccess } from './api/axiosConfig';
+import {
+  checkSession, getSession, initialSessionExpired, markSessionActivity,
+  onSessionStorageChange, SESSION_ENDED_EVENT, startSession,
+} from './api/authStorage';
+import {
+  archiveExpenses, authenticate, createExpense, deleteArchive, deleteExpense,
+  downloadExpenses, getInsight, listArchives, listExpenses, updateCategory, previewScreenshot,
+} from './api/expenseApi';
+import {
+  averagePaise, EXPENSE_CATEGORIES, EXPENSE_DESCRIPTION_LIMIT, formatMoney, validateExpense,
+} from './finance';
+import { validateReceipt } from './receipt';
 import './App.css';
 
 const COLORS = ['#79e2b0', '#7aa7ff', '#f6b86b', '#ef87a7', '#b393ff', '#70d7e5', '#c49b84'];
-const CATEGORIES = ['Food', 'Travel', 'Shopping', 'Bills', 'Entertainment', 'Health', 'Other'];
-const SUPPORTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
-const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024;
+const SESSION_EXPIRED_NOTICE = 'Your session expired. Please sign in again.';
+const MAX_TIMER_DELAY = 2_147_483_647;
 
-const currency = new Intl.NumberFormat('en-IN', {
-  style: 'currency',
-  currency: 'INR',
-  maximumFractionDigits: 2,
-});
-
-function formatMoney(value) {
-  return currency.format(Number.isFinite(value) ? value : 0);
-}
-
-function formatCompactMoney(value) {
+function formatCompactMoney(paise) {
+  const value = Number(paise) / 100;
   if (value >= 100000) {
     return `₹${(value / 100000).toFixed(1)}L`;
   }
   if (value >= 1000) {
     return `₹${(value / 1000).toFixed(1)}k`;
   }
-  return `₹${Math.round(value)}`;
+  return paise % 100n === 0n ? `₹${paise / 100n}` : formatMoney(paise);
 }
 
-function getErrorMessage(error, fallback) {
-  const response = error?.response?.data;
-  if (response?.fieldErrors && typeof response.fieldErrors === 'object') {
-    return Object.values(response.fieldErrors).join(' ');
+async function signOut(session) {
+  if (!await signOutSession(session, revokeDirectAccess) && !getSession()) {
+    window.dispatchEvent(new CustomEvent(SESSION_ENDED_EVENT, { detail: 'logout-unconfirmed' }));
   }
-  if (response?.message) {
-    return response.message;
+}
+
+function displayText(value, fallback = '') {
+  return typeof value === 'string' && value !== '' ? value : fallback;
+}
+
+function getAuthErrorMessage(error, isRegistering) {
+  const status = error?.status;
+  if (status === 401 && !isRegistering) {
+    return 'The email or password is incorrect.';
   }
-  if (error?.code === 'ERR_NETWORK' || (error?.request && !error?.response)) {
-    return 'Unable to reach the API. Check that the backend is running and try again.';
+  if (status === 400 || status === 422) {
+    return 'Check your email and password and try again.';
   }
-  return error?.message || fallback;
+  return getErrorMessage(error, isRegistering
+    ? 'Unable to create your account right now. Please try again.'
+    : 'Unable to sign in right now. Please try again.');
 }
 
 function getDateForExpense(expense) {
@@ -72,56 +85,144 @@ function monthLabel(date, short = false) {
   }).format(date);
 }
 
+function ConfirmDestructiveAction({ action, onCancel, onConfirm }) {
+  const dialogRef = useRef(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog.showModal();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, []);
+
+  const cancel = () => {
+    dialogRef.current.close();
+    onCancel();
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="confirm-dialog"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="confirm-action-title"
+      aria-describedby="confirm-action-description"
+      onCancel={(event) => {
+        event.preventDefault();
+        cancel();
+      }}
+    >
+      <h2 id="confirm-action-title">{action.title}</h2>
+      <p id="confirm-action-description">{action.description}</p>
+      <div className="notice-actions">
+        <button type="button" className="ghost-button" autoFocus onClick={cancel}>Cancel</button>
+        <button type="button" className="clear-btn confirm-action-button" onClick={() => {
+          dialogRef.current.close();
+          onConfirm(action);
+        }}>{action.confirmLabel}</button>
+      </div>
+    </dialog>
+  );
+}
+
 function AuthScreen({ onAuthenticated, notice }) {
   const [mode, setMode] = useState('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [registrationNotice, setRegistrationNotice] = useState('');
   const [error, setError] = useState('');
+  const pendingRequest = useRef(null);
+
+  useEffect(() => {
+    const cancelPending = () => pendingRequest.current?.abort();
+    const concealPassword = () => {
+      if (document.hidden) setPasswordVisible(false);
+    };
+    const handlePageHide = () => {
+      setPasswordVisible(false);
+      cancelPending();
+    };
+    document.addEventListener('visibilitychange', concealPassword);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', concealPassword);
+      window.removeEventListener('pagehide', handlePageHide);
+      cancelPending();
+    };
+  }, []);
 
   const isRegistering = mode === 'register';
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (pendingRequest.current) {
+      return;
+    }
     const normalizedEmail = email.trim();
+    setPasswordVisible(false);
 
-    if (!normalizedEmail || !password) {
+    if (!normalizedEmail || !password.trim()) {
       setError('Enter your email and password to continue.');
       return;
     }
 
-    if (isRegistering && password.length < 8) {
-      setError('Your password must be at least 8 characters.');
+    if (isRegistering && normalizedEmail.length > 254) {
+      setError('Use an email address of at most 254 characters.');
+      return;
+    }
+    if (isRegistering && (password.length < 8 || password.length > 72)) {
+      setError('Use a password between 8 and 72 characters.');
       return;
     }
 
+    const controller = new AbortController();
+    pendingRequest.current = controller;
     setSubmitting(true);
     setError('');
 
     try {
-      const response = await api.post(`/auth/${isRegistering ? 'register' : 'login'}`, {
+      const auth = await authenticate(mode, {
         email: normalizedEmail,
         password,
-      });
-      const auth = response.data;
-
-      if (!auth?.token) {
-        throw new Error('The server did not return a session token.');
+      }, controller.signal);
+      if (controller.signal.aborted) {
+        return;
+      }
+      if (auth?.registrationAccepted) {
+        setMode('login');
+        setPassword('');
+        setRegistrationNotice('If registration succeeded, you can now sign in with your email and password.');
+        return;
+      }
+      const session = startSession(auth);
+      if (!session) {
+        setError('The server did not return a valid session. Please try again.');
+        return;
       }
 
-      saveStoredAuth(auth);
-      onAuthenticated(auth);
+      onAuthenticated(session);
     } catch (requestError) {
-      setError(getErrorMessage(requestError, 'Unable to sign in right now. Please try again.'));
+      if (!controller.signal.aborted) {
+        setError(getAuthErrorMessage(requestError, isRegistering));
+      }
     } finally {
-      setSubmitting(false);
+      pendingRequest.current = null;
+      if (!controller.signal.aborted) {
+        setSubmitting(false);
+      }
     }
   };
 
   const changeMode = (nextMode) => {
     setMode(nextMode);
+    setRegistrationNotice('');
     setError('');
     setPassword('');
+    setPasswordVisible(false);
   };
 
   return (
@@ -147,7 +248,7 @@ function AuthScreen({ onAuthenticated, notice }) {
           <p>{isRegistering ? 'Start building a clearer view of your spending.' : 'Your spending snapshot is waiting for you.'}</p>
         </div>
 
-        {notice && <div className="notice-box">{notice}</div>}
+        {(registrationNotice || notice) && <div className="notice-box" role="status">{registrationNotice || notice}</div>}
         {error && <div className="form-error" role="alert">{error}</div>}
 
         <form className="auth-form" onSubmit={handleSubmit}>
@@ -164,18 +265,26 @@ function AuthScreen({ onAuthenticated, notice }) {
 
           <div className="label-row">
             <label htmlFor="auth-password">Password</label>
-            {isRegistering && <span>8+ characters</span>}
+            <button
+              type="button"
+              className="password-visibility"
+              aria-controls="auth-password"
+              disabled={submitting}
+              onClick={() => setPasswordVisible((visible) => !visible)}
+            >{passwordVisible ? 'Hide password' : 'Show password'}</button>
           </div>
           <input
             id="auth-password"
-            type="password"
+            type={passwordVisible ? 'text' : 'password'}
             autoComplete={isRegistering ? 'new-password' : 'current-password'}
             placeholder="Enter your password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             minLength={isRegistering ? 8 : undefined}
+            aria-describedby={isRegistering ? 'password-hint' : undefined}
             required
           />
+          {isRegistering && <p id="password-hint" className="password-hint">8 to 72 characters</p>}
 
           <button className="primary-button auth-submit" type="submit" disabled={submitting}>
             {submitting ? 'Connecting…' : isRegistering ? 'Create account' : 'Sign in'}
@@ -185,7 +294,7 @@ function AuthScreen({ onAuthenticated, notice }) {
 
         <p className="auth-switch">
           {isRegistering ? 'Already have an account?' : 'New to Expense Tracker?'}{' '}
-          <button type="button" onClick={() => changeMode(isRegistering ? 'login' : 'register')}>
+          <button type="button" disabled={submitting} onClick={() => changeMode(isRegistering ? 'login' : 'register')}>
             {isRegistering ? 'Sign in' : 'Create one'}
           </button>
         </p>
@@ -195,57 +304,235 @@ function AuthScreen({ onAuthenticated, notice }) {
 }
 
 function App() {
-  const [auth, setAuth] = useState(() => getStoredAuth());
-  const [expenses, setExpenses] = useState([]);
+  const [session, setSession] = useState(getSession);
+  const [notice, setNotice] = useState(initialSessionExpired ? SESSION_EXPIRED_NOTICE : '');
+  const [pageSuspended, setPageSuspended] = useState(false);
+  const suspended = useRef(false);
+
+  useEffect(() => {
+    const handleSessionEnded = (event) => {
+      setSession(null);
+      setNotice(event.detail === 'expired' ? SESSION_EXPIRED_NOTICE : event.detail === 'logout-unconfirmed'
+        ? 'Signed out here. The server could not confirm sign-out. Check your network connection.' : '');
+    };
+    const handlePageHide = () => {
+      suspended.current = true;
+      getSession()?.controller.abort();
+      // Remove private DOM before the browser can save this document for history navigation.
+      flushSync(() => setPageSuspended(true));
+    };
+    const handlePageShow = (event) => {
+      if (!suspended.current && !event.persisted) {
+        return;
+      }
+      suspended.current = false;
+      const current = getSession();
+      if (checkSession(current) && current.controller.signal.aborted) {
+        current.controller = new AbortController();
+      }
+      setPageSuspended(false);
+    };
+    window.addEventListener(SESSION_ENDED_EVENT, handleSessionEnded);
+    window.addEventListener('storage', onSessionStorageChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      window.removeEventListener(SESSION_ENDED_EVENT, handleSessionEnded);
+      window.removeEventListener('storage', onSessionStorageChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!session) {
+      return undefined;
+    }
+
+    let timer;
+    let active = true;
+    const checkExpiry = () => {
+      window.clearTimeout(timer);
+      if (!active || !checkSession(session)) return;
+      if (session.managedBrowser) {
+        if (!document.hidden && Date.now() - session.lastActivity <= 120_000) {
+          void ensureFreshSession(session).catch(() => {});
+        }
+        timer = window.setTimeout(checkExpiry, Math.min(15_000, Math.max(1_000, session.expiresAt - Date.now() - 10_000)));
+      } else {
+        timer = window.setTimeout(checkExpiry, Math.min(Math.max(0, session.expiresAt - Date.now()), MAX_TIMER_DELAY));
+      }
+    };
+    const activity = () => {
+      markSessionActivity(session);
+      checkExpiry();
+    };
+    checkExpiry();
+    window.addEventListener('focus', checkExpiry);
+    window.addEventListener('pointerdown', activity);
+    window.addEventListener('keydown', activity);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', checkExpiry);
+      window.removeEventListener('pointerdown', activity);
+      window.removeEventListener('keydown', activity);
+    };
+  }, [session]);
+
+  const handleAuthenticated = (nextSession) => {
+    setNotice('');
+    setSession(nextSession);
+  };
+
+  if (pageSuspended) {
+    return null;
+  }
+
+  return session
+    ? <SessionGate key={session.group} session={session} />
+    : <AuthScreen onAuthenticated={handleAuthenticated} notice={notice} />;
+}
+
+function SessionGate({ session }) {
+  const { signal } = session.controller;
+  const [expenses, setExpenses] = useState(null);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let mounted = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const verifiedExpenses = await listExpenses(signal);
+        if (mounted && checkSession(session) && !signal.aborted) {
+          setExpenses(verifiedExpenses);
+        }
+      } catch (requestError) {
+        if (mounted && !signal.aborted) {
+          setError(getErrorMessage(requestError, 'Could not verify your session. Try again or sign out.'));
+        }
+      }
+    }, 0);
+    return () => {
+      mounted = false;
+      window.clearTimeout(timer);
+    };
+  }, [attempt, session, signal]);
+
+  if (expenses) {
+    return <Dashboard session={session} initialExpenses={expenses} />;
+  }
+
+  return (
+    <main className="session-check-page">
+      <section className="auth-card" aria-labelledby="session-check-title">
+        <div className="auth-card-header">
+          <h1 id="session-check-title">Checking your session</h1>
+        </div>
+        {error ? (
+          <>
+            <p className="form-error" role="alert">{error}</p>
+            <button type="button" className="primary-button auth-submit" onClick={() => {
+              setError('');
+              setAttempt((previous) => previous + 1);
+            }}>Try again</button>
+          </>
+        ) : <p className="notice-box" role="status">Loading your dashboard…</p>}
+        <button type="button" className="ghost-button" onClick={() => void signOut(session)}>Sign out</button>
+      </section>
+    </main>
+  );
+}
+
+function Dashboard({ session, initialExpenses }) {
+  const [ledger, setLedger] = useState(initialExpenses);
+  const { rows: expenses, summary, nextCursor } = ledger;
+  const [loadingMore, setLoadingMore] = useState(false);
+  const ledgerRequest = useRef(0);
+  const morePending = useRef(false);
   const [archives, setArchives] = useState([]);
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
+  const [entryErrors, setEntryErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
-  const [loadingData, setLoadingData] = useState(() => Boolean(getStoredAuth()?.token));
+  const [writing, setWriting] = useState(false);
+  const [loadingData, setLoadingData] = useState(true);
+  const [dataOutOfDate, setDataOutOfDate] = useState(false);
   const [error, setError] = useState(null);
   const [isListening, setIsListening] = useState(false);
+  const [voiceDraft, setVoiceDraft] = useState('');
   const [suggestion, setSuggestion] = useState('');
   const [loadingSuggestion, setLoadingSuggestion] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [uploadingScreenshot, setUploadingScreenshot] = useState(false);
+  const [pendingReceipt, setPendingReceipt] = useState(null);
+  const [checkingReceipt, setCheckingReceipt] = useState(false);
+  const [receiptReview, setReceiptReview] = useState(null);
   const [editingCategoryId, setEditingCategoryId] = useState(null);
+  const [destructiveAction, setDestructiveAction] = useState(null);
+  const [mutationNotice, setMutationNotice] = useState('');
+  const descriptionInput = useRef(null);
   const recognitionRef = useRef(null);
+  const capturingVoice = useRef(false);
+  const mutationPending = useRef(false);
+  const pendingCreate = useRef(null);
+  const pendingReceiptCreate = useRef(null);
+  const receiptCheckPending = useRef(false);
+  const readPending = useRef({ export: false, insight: false });
+  const ledgerRevision = useRef(0);
+  const archiveRead = useRef(0);
+  const { signal } = session.controller;
 
   const fetchExpenses = useCallback(async () => {
-    const response = await api.get('/expenses');
-    setExpenses(Array.isArray(response.data) ? response.data : []);
-  }, []);
+    const revision = ++ledgerRequest.current;
+    const records = await listExpenses(signal);
+    if (revision === ledgerRequest.current && checkSession(session)) setLedger(records);
+  }, [session, signal]);
+
+  const loadMore = async () => {
+    if (!nextCursor || morePending.current || mutationPending.current) return;
+    const revision = ledgerRequest.current;
+    morePending.current = true;
+    setLoadingMore(true);
+    try {
+      const page = await listExpenses(signal, nextCursor);
+      if (revision !== ledgerRequest.current || !checkSession(session)) return;
+      const seen = new Set(expenses.map(({ id }) => id));
+      setLedger({ rows: [...expenses, ...page.rows.filter(({ id }) => !seen.has(id))],
+        summary, nextCursor: page.nextCursor });
+    } catch (requestError) {
+      if (revision === ledgerRequest.current && checkSession(session)) {
+        setError(getErrorMessage(requestError, 'Could not load more expenses.'));
+      }
+    } finally {
+      morePending.current = false;
+      if (!signal.aborted) setLoadingMore(false);
+    }
+  };
 
   const fetchArchives = useCallback(async () => {
-    const response = await api.get('/expenses/archives');
-    setArchives(Array.isArray(response.data) ? response.data : []);
-  }, []);
-
-  useEffect(() => {
-    const handleAuthLogout = () => {
-      setAuth(null);
-      setExpenses([]);
-      setArchives([]);
-      setSuggestion('');
-      setLoadingData(false);
-      setError('Your session expired. Please sign in again.');
-    };
-
-    window.addEventListener('auth:logout', handleAuthLogout);
-    return () => window.removeEventListener('auth:logout', handleAuthLogout);
-  }, []);
-
-  useEffect(() => {
-    if (!auth?.token) {
-      return undefined;
+    const request = ++archiveRead.current;
+    try {
+      const records = await listArchives(signal);
+      if (request === archiveRead.current && !signal.aborted && checkSession(session)) {
+        setArchives(records);
+      }
+    } catch (requestError) {
+      if (request === archiveRead.current) {
+        throw requestError;
+      }
     }
+  }, [session, signal]);
 
+  useEffect(() => {
     let active = true;
     const loadData = () => {
-      Promise.all([fetchExpenses(), fetchArchives()])
+      fetchArchives()
         .catch((requestError) => {
-          if (active && requestError.response?.status !== 401) {
-            setError(getErrorMessage(requestError, 'Could not load your expenses. Please refresh and try again.'));
+          if (active && !signal.aborted) {
+            setDataOutOfDate(true);
+            setError(getErrorMessage(requestError, 'Could not load your archives. Please refresh and try again.'));
           }
         })
         .finally(() => {
@@ -260,7 +547,7 @@ function App() {
       active = false;
       window.clearTimeout(loadTimer);
     };
-  }, [auth, fetchArchives, fetchExpenses]);
+  }, [fetchArchives, signal]);
 
   useEffect(() => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -272,248 +559,394 @@ function App() {
     recognition.continuous = false;
     recognition.lang = 'en-IN';
     recognition.interimResults = false;
-    recognition.onresult = (event) => setDescription(event.results[0][0].transcript);
-    recognition.onend = () => setIsListening(false);
-    recognition.onerror = () => setIsListening(false);
+    recognition.onresult = (event) => {
+      if (!capturingVoice.current || document.hidden || mutationPending.current
+        || signal.aborted || !checkSession(session)) {
+        return;
+      }
+      const transcript = event.results?.[0]?.[0]?.transcript;
+      if (typeof transcript !== 'string' || !transcript.trim() || transcript.trim().length > EXPENSE_DESCRIPTION_LIMIT) {
+        setError('The voice result was empty or too long. Try again or enter the description manually.');
+        return;
+      }
+      if (descriptionInput.current?.value.trim()) {
+        setVoiceDraft(transcript.trim());
+        return;
+      }
+      setDescription(transcript.trim());
+      setEntryErrors((previous) => ({ ...previous, description: '' }));
+    };
+    const finishListening = () => {
+      capturingVoice.current = false;
+      setIsListening(false);
+    };
+    const handleVisibilityChange = () => {
+      if (document.hidden && capturingVoice.current) {
+        finishListening();
+        recognition.abort();
+      }
+    };
+    recognition.onend = finishListening;
+    recognition.onerror = finishListening;
     recognitionRef.current = recognition;
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      capturingVoice.current = false;
+      recognition.onresult = null;
+      recognition.onend = null;
+      recognition.onerror = null;
       recognition.abort();
       recognitionRef.current = null;
     };
-  }, []);
+  }, [session, signal]);
 
   const metrics = useMemo(() => {
     const now = new Date();
     const currentKey = monthKey(now);
-    const categoryTotals = {};
-    const monthlyTotals = {};
-    let totalSpent = 0;
-    let currentMonthTotal = 0;
+    const categoryTotals = summary?.categories ?? new Map();
+    const monthlyTotals = summary?.months ?? new Map();
+    let totalSpent = summary?.total ?? 0n;
 
-    expenses.forEach((expense) => {
-      const value = Number.parseFloat(expense.amount);
-      if (!Number.isFinite(value)) {
-        return;
-      }
-
-      const category = expense.category || 'Other';
-      categoryTotals[category] = (categoryTotals[category] || 0) + value;
+    if (!summary) expenses.forEach((expense) => {
+      const value = expense.amountPaise;
+      const category = displayText(expense.category, 'Other');
+      categoryTotals.set(category, (categoryTotals.get(category) ?? 0n) + value);
       totalSpent += value;
 
       const date = getDateForExpense(expense);
       if (date) {
         const key = monthKey(date);
-        monthlyTotals[key] = (monthlyTotals[key] || 0) + value;
-        if (key === currentKey) {
-          currentMonthTotal += value;
-        }
+        monthlyTotals.set(key, (monthlyTotals.get(key) ?? 0n) + value);
       }
     });
 
-    const chartData = Object.entries(categoryTotals)
-      .map(([name, value]) => ({ name, value }))
-      .sort((a, b) => b.value - a.value);
+    const chartData = [...categoryTotals]
+      .sort(([, left], [, right]) => (left === right ? 0 : left > right ? -1 : 1))
+      .map(([name, paise]) => ({ name, value: Number(paise), formattedAmount: formatMoney(paise) }));
     const topCategory = chartData[0];
     const monthlyData = Array.from({ length: 6 }, (_, index) => {
       const date = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
       return {
         key: monthKey(date),
         label: monthLabel(date, true),
-        value: monthlyTotals[monthKey(date)] || 0,
+        amountPaise: monthlyTotals.get(monthKey(date)) ?? 0n,
       };
     });
 
     return {
       chartData,
-      currentMonthTotal,
+      currentMonthTotal: monthlyTotals.get(currentKey) ?? 0n,
       monthlyData,
       topCategory,
       totalSpent,
-      averageTransaction: expenses.length ? totalSpent / expenses.length : 0,
+      averageTransaction: summary?.average ?? averagePaise(totalSpent, expenses.length),
     };
-  }, [expenses]);
-
-  const handleAuthenticated = (nextAuth) => {
-    setLoadingData(true);
-    setAuth(nextAuth);
-    setError(null);
-  };
-
-  const handleLogout = () => {
-    clearStoredAuth();
-    setAuth(null);
-    setExpenses([]);
-    setArchives([]);
-    setSuggestion('');
-    setLoadingData(false);
-  };
+  }, [expenses, summary]);
 
   const handleMicClick = () => {
     if (!recognitionRef.current) {
       window.alert('Voice input is not supported in this browser. Try Chrome.');
       return;
     }
+    if (capturingVoice.current || document.hidden || !checkSession(session)) {
+      return;
+    }
 
+    capturingVoice.current = true;
+    setVoiceDraft('');
     setIsListening(true);
     try {
       recognitionRef.current.start();
     } catch {
+      capturingVoice.current = false;
       setIsListening(false);
+    }
+  };
+
+  const invalidateInsight = () => {
+    ledgerRevision.current += 1;
+    setSuggestion('');
+  };
+
+  const performMutation = async (write, refresh, failureMessage, successMessage = '', retryCreate = false) => {
+    if (mutationPending.current || signal.aborted || !checkSession(session)) {
+      return;
+    }
+    mutationPending.current = true;
+    setWriting(true);
+    setError(null);
+    setMutationNotice('');
+    let confirmed = false;
+    try {
+      const result = await write();
+      confirmed = true;
+      if (!signal.aborted && checkSession(session)) {
+        invalidateInsight();
+        await refresh(result);
+        if (!signal.aborted && checkSession(session)) setMutationNotice(successMessage);
+      }
+    } catch (requestError) {
+      if (signal.aborted || !checkSession(session)) {
+        return;
+      }
+      if (confirmed) {
+        setDataOutOfDate(true);
+        setError('Your change was saved. Refresh the page to update your dashboard.');
+      } else if (['network', 'timeout', 'server'].includes(requestError?.kind)) {
+        invalidateInsight();
+        setDataOutOfDate(true);
+        const uncertain = retryCreate
+          ? 'The API did not confirm this change. You can retry the same expense without editing it.'
+          : 'The API did not confirm this change. Refresh your data before trying again.';
+        setError(typeof requestError.retryAt === 'number'
+          ? `${getErrorMessage(requestError, failureMessage)} ${uncertain}` : uncertain);
+      } else {
+        setError(getErrorMessage(requestError, failureMessage));
+      }
+    } finally {
+      mutationPending.current = false;
+      setWriting(false);
     }
   };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    const numericAmount = Number(amount);
-    if (!description.trim() || !Number.isFinite(numericAmount) || numericAmount <= 0) {
-      setError('Enter a description and a positive amount.');
+    if (mutationPending.current) {
+      return;
+    }
+    const { expense, errors } = validateExpense(description, amount);
+    setEntryErrors(errors);
+    if (!expense) {
+      setError(null);
       return;
     }
 
+    // The normalized payload defines the draft. A lost response leaves its key available for an explicit retry.
+    const { description: draftDescription, amount: draftAmount } = expense;
+    if (pendingCreate.current?.description !== draftDescription || pendingCreate.current?.amount !== draftAmount) {
+      pendingCreate.current = { description: draftDescription, amount: draftAmount, key: crypto.randomUUID() };
+    }
+    const { key } = pendingCreate.current;
     setSubmitting(true);
-    setError(null);
     try {
-      await api.post('/expenses', { description: description.trim(), amount: numericAmount });
-      setDescription('');
-      setAmount('');
-      await fetchExpenses();
-    } catch (requestError) {
-      if (requestError.response?.status !== 401) {
-        setError(getErrorMessage(requestError, 'Failed to add expense. Please try again.'));
-      }
+      await performMutation(
+        () => createExpense(expense, signal, key),
+        () => {
+          pendingCreate.current = null;
+          setDescription('');
+          setAmount('');
+          return fetchExpenses();
+        },
+        'Failed to add expense. Please try again.',
+        '',
+        true,
+      );
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleDelete = async (id) => {
-    try {
-      await api.delete(`/expenses/${id}`);
-      await fetchExpenses();
-    } catch (requestError) {
-      if (requestError.response?.status !== 401) {
-        setError(getErrorMessage(requestError, 'Failed to delete that expense.'));
-      }
-    }
+  const requestExpenseDeletion = (expense) => {
+    setDestructiveAction({
+      title: 'Delete expense?',
+      description: <>Permanently delete <strong>{displayText(expense.description, 'this expense')}</strong> ({formatMoney(expense.amountPaise)})?</>,
+      confirmLabel: 'Delete expense',
+      write: () => deleteExpense(expense.id, signal),
+      refresh: fetchExpenses,
+      failureMessage: 'Failed to delete that expense.',
+      successMessage: 'Expense deleted.',
+    });
   };
 
-  const handleDeleteArchive = async (id) => {
-    if (!window.confirm('Delete this monthly record permanently?')) {
-      return;
-    }
-
-    try {
-      await api.delete(`/expenses/archives/${id}`);
-      await fetchArchives();
-    } catch (requestError) {
-      if (requestError.response?.status !== 401) {
-        setError(getErrorMessage(requestError, 'Failed to delete the monthly record.'));
-      }
-    }
+  const requestArchiveDeletion = (archive) => {
+    setDestructiveAction({
+      title: 'Delete archive?',
+      description: <>Permanently delete the <strong>{displayText(archive.monthLabel, 'monthly archive')}</strong> summary?</>,
+      confirmLabel: 'Delete archive',
+      write: () => deleteArchive(archive.id, signal),
+      refresh: fetchArchives,
+      failureMessage: 'Failed to delete the monthly record.',
+      successMessage: 'Archive deleted.',
+    });
   };
 
-  const handleScreenshotUpload = async (event) => {
-    const file = event.target.files[0];
-    if (!file) {
+  const confirmDestructiveAction = (action) => {
+    setDestructiveAction(null);
+    void performMutation(action.write, action.refresh, action.failureMessage, action.successMessage);
+  };
+
+  const handleScreenshotSelect = async (event) => {
+    const input = event.currentTarget;
+    const count = input.files.length;
+    const file = input.files[0];
+    input.value = '';
+    if (!count || receiptCheckPending.current || mutationPending.current || signal.aborted || !checkSession(session)) {
       return;
     }
-
-    if (!SUPPORTED_IMAGE_TYPES.has(file.type) || file.size > MAX_SCREENSHOT_BYTES) {
-      setError('Choose a PNG, JPEG, or WebP image no larger than 5 MB.');
-      event.target.value = null;
+    setPendingReceipt(null);
+    setReceiptReview(null);
+    pendingReceiptCreate.current = null;
+    if (count !== 1) {
+      setError('Choose one receipt image at a time.');
       return;
     }
-
-    setUploadingScreenshot(true);
     setError(null);
-    const formData = new FormData();
-    formData.append('image', file);
-
+    receiptCheckPending.current = true;
+    setCheckingReceipt(true);
     try {
-      // Axios/browser adds the multipart boundary automatically for FormData.
-      await api.post('/expenses/from-screenshot', formData);
-      await fetchExpenses();
-    } catch (requestError) {
-      if (requestError.response?.status !== 401) {
-        setError(getErrorMessage(requestError, 'Failed to read the screenshot. Try again or add it manually.'));
+      const validationError = await validateReceipt(file, signal);
+      if (!signal.aborted && checkSession(session)) {
+        if (validationError) setError(validationError);
+        else setPendingReceipt(file);
       }
     } finally {
-      setUploadingScreenshot(false);
-      event.target.value = null;
+      receiptCheckPending.current = false;
+      if (!signal.aborted) setCheckingReceipt(false);
     }
   };
 
-  const handleCategoryChange = async (id, newCategory) => {
-    try {
-      await api.put(`/expenses/${id}/category`, { category: newCategory });
-      setEditingCategoryId(null);
-      await fetchExpenses();
-    } catch (requestError) {
-      if (requestError.response?.status !== 401) {
-        setError(getErrorMessage(requestError, 'Failed to update the category.'));
-      }
-    }
-  };
-
-  const handleClearAll = async () => {
-    if (!window.confirm('This will delete ALL expenses and archive this month. Continue?')) {
+  const handleScreenshotUpload = async () => {
+    if (!pendingReceipt || receiptCheckPending.current || mutationPending.current || signal.aborted || !checkSession(session)) {
       return;
     }
-
+    mutationPending.current = true;
+    setWriting(true);
+    setUploadingScreenshot(true);
+    setError(null);
     try {
-      await api.delete('/expenses');
-      await Promise.all([fetchExpenses(), fetchArchives()]);
-      setSuggestion('');
-    } catch (requestError) {
-      if (requestError.response?.status !== 401) {
-        setError(getErrorMessage(requestError, 'Failed to clear expenses.'));
+      const receipt = await previewScreenshot(pendingReceipt, signal);
+      if (checkSession(session)) {
+        setPendingReceipt(null);
+        setReceiptReview(receipt);
       }
+    } catch (requestError) {
+      if (checkSession(session)) {
+        setError(getErrorMessage(requestError, 'Could not process the receipt. Try again or enter the expense manually.'));
+      }
+    } finally {
+      mutationPending.current = false;
+      setWriting(false);
+      setUploadingScreenshot(false);
     }
+  };
+
+  const saveReceipt = (event) => {
+    event.preventDefault();
+    if (!receiptReview || mutationPending.current) return;
+    const { expense, errors } = validateExpense(receiptReview.description, receiptReview.amount);
+    if (!expense) {
+      setError(errors.description || errors.amount);
+      return;
+    }
+    const payload = { ...expense, expenseDate: receiptReview.expenseDate };
+    const draft = JSON.stringify(payload);
+    if (pendingReceiptCreate.current?.draft !== draft) {
+      pendingReceiptCreate.current = { draft, key: crypto.randomUUID() };
+    }
+    const { key } = pendingReceiptCreate.current;
+    void performMutation(
+      () => createExpense(payload, signal, key),
+      () => {
+        setReceiptReview(null);
+        pendingReceiptCreate.current = null;
+        return fetchExpenses();
+      },
+      'Could not save the receipt expense.',
+      'Receipt expense saved.',
+      true,
+    );
+  };
+
+  const handleCategoryChange = (id, category) => performMutation(
+    () => updateCategory(id, category, signal),
+    () => {
+      setEditingCategoryId(null);
+      return fetchExpenses();
+    },
+    'Failed to update the category.',
+  );
+
+  const requestArchiveAll = () => {
+    setDestructiveAction({
+      title: 'Archive and clear all expenses?',
+      description: 'This saves a totals and category summary dated this month, then removes every expense in your account across all months. Individual expenses cannot be restored from the summary.',
+      confirmLabel: 'Archive and clear all',
+      write: () => archiveExpenses(signal),
+      refresh: () => Promise.all([fetchExpenses(), fetchArchives()]),
+      failureMessage: 'Failed to archive and clear the expenses.',
+      successMessage: 'Expenses archived and cleared.',
+    });
   };
 
   const handleExport = async () => {
+    if (readPending.current.export) {
+      return;
+    }
+    readPending.current.export = true;
     setExporting(true);
+    setError(null);
     try {
-      const response = await api.get('/expenses/export', { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const spreadsheet = await downloadExpenses(signal);
+      if (signal.aborted || !checkSession(session)) {
+        return;
+      }
+
       const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `expenses-${new Date().toISOString().split('T')[0]}.xlsx`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
+      const url = URL.createObjectURL(spreadsheet);
+      try {
+        link.href = url;
+        link.download = `expenses-${new Date().toISOString().split('T')[0]}.xlsx`;
+        document.body.appendChild(link);
+        link.click();
+      } finally {
+        link.remove();
+        URL.revokeObjectURL(url);
+      }
     } catch (requestError) {
-      if (requestError.response?.status !== 401) {
+      if (!signal.aborted) {
         setError(getErrorMessage(requestError, 'Failed to export your expenses.'));
       }
     } finally {
+      readPending.current.export = false;
       setExporting(false);
     }
   };
 
   const handleGetSuggestion = async () => {
+    if (readPending.current.insight || mutationPending.current) {
+      return;
+    }
+    readPending.current.insight = true;
+    const revision = ledgerRevision.current;
     setLoadingSuggestion(true);
+    setSuggestion('');
+    setError(null);
     try {
-      const response = await api.get('/expenses/insights');
-      setSuggestion(response.data.suggestion);
+      const nextSuggestion = await getInsight(signal);
+      if (!signal.aborted && revision === ledgerRevision.current && checkSession(session)) {
+        setSuggestion(nextSuggestion);
+      }
     } catch (requestError) {
-      if (requestError.response?.status !== 401) {
+      if (!signal.aborted && revision === ledgerRevision.current && checkSession(session)) {
         setError(getErrorMessage(requestError, 'Could not generate an insight right now.'));
       }
     } finally {
+      readPending.current.insight = false;
       setLoadingSuggestion(false);
     }
   };
 
-  if (!auth?.token) {
-    return <AuthScreen onAuthenticated={handleAuthenticated} notice={error} />;
+  const recentExpenses = summary ? expenses : [...expenses].reverse();
+  const maxMonthlyValue = Math.max(...metrics.monthlyData.map((item) => Number(item.amountPaise)), 1);
+  const userEmail = displayText(session.email, 'Your account');
+  let dataStatus = '● Data is up to date';
+  if (dataOutOfDate) {
+    dataStatus = 'Data may be out of date';
+  } else if (loadingData || writing) {
+    dataStatus = 'Syncing your data…';
   }
-
-  const recentExpenses = [...expenses].reverse();
-  const maxMonthlyValue = Math.max(...metrics.monthlyData.map((item) => item.value), 1);
-  const userEmail = auth.user?.email || 'Your account';
 
   return (
     <div className="app-shell">
@@ -527,7 +960,7 @@ function App() {
         </div>
         <div className="topbar-actions">
           <span className="account-email" title={userEmail}>{userEmail}</span>
-          <button className="ghost-button" type="button" onClick={handleLogout}>Sign out</button>
+          <button className="ghost-button" type="button" onClick={() => void signOut(session)}>Sign out</button>
         </div>
       </header>
 
@@ -538,10 +971,18 @@ function App() {
             <h1>Make every expense count.</h1>
             <p className="page-subtitle">A calm, clear view of where your money is going.</p>
           </div>
-          <div className="data-status">{loadingData ? 'Syncing your data…' : '● Data is up to date'}</div>
+          <div className="data-status">{dataStatus}</div>
         </section>
 
-        {error && <div className="app-error" role="alert">{error}<button type="button" onClick={() => setError(null)}>×</button></div>}
+        {error && <div className="app-error" role="alert">{error}<button type="button" aria-label="Dismiss error" onClick={() => setError(null)}>×</button></div>}
+        <div role="status">{mutationNotice && <p className="notice-box mutation-notice">{mutationNotice}</p>}</div>
+        {destructiveAction && (
+          <ConfirmDestructiveAction
+            action={destructiveAction}
+            onCancel={() => setDestructiveAction(null)}
+            onConfirm={confirmDestructiveAction}
+          />
+        )}
 
         <section className="metric-grid" aria-label="Spending summary">
           <article className="metric-card metric-featured">
@@ -573,7 +1014,7 @@ function App() {
             <div>
               <p>Top category</p>
               <strong>{metrics.topCategory?.name || '—'}</strong>
-              <span>{metrics.topCategory ? formatMoney(metrics.topCategory.value) : 'Add an expense to begin'}</span>
+              <span>{metrics.topCategory?.formattedAmount ?? 'Add an expense to begin'}</span>
             </div>
           </article>
         </section>
@@ -596,10 +1037,10 @@ function App() {
                     <div className="bar-track">
                       <div
                         className={`month-bar ${item.key === monthKey(new Date()) ? 'current' : ''}`}
-                        style={{ height: `${item.value ? Math.max((item.value / maxMonthlyValue) * 100, 8) : 3}%` }}
-                        title={`${item.label}: ${formatMoney(item.value)}`}
+                        style={{ height: `${item.amountPaise ? Math.max((Number(item.amountPaise) / maxMonthlyValue) * 100, 8) : 3}%` }}
+                        title={`${item.label}: ${formatMoney(item.amountPaise)}`}
                       >
-                        {item.value > 0 && <span>{formatCompactMoney(item.value)}</span>}
+                        {item.amountPaise > 0n && <span>{formatCompactMoney(item.amountPaise)}</span>}
                       </div>
                     </div>
                     <small>{item.label}</small>
@@ -615,7 +1056,7 @@ function App() {
                 <p className="eyebrow">Where it goes</p>
                 <h2>Category mix</h2>
               </div>
-              <span className="panel-caption">All time</span>
+              <span className="panel-caption">{expenses.length === 1000 ? 'Latest 1,000 expenses' : 'All time'}</span>
             </div>
             {metrics.chartData.length === 0 ? (
               <p className="empty-text">No categories yet. Add an expense to see your mix.</p>
@@ -625,7 +1066,7 @@ function App() {
                   <Pie data={metrics.chartData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={58} outerRadius={82} paddingAngle={3}>
                     {metrics.chartData.map((entry, index) => <Cell key={entry.name} fill={COLORS[index % COLORS.length]} />)}
                   </Pie>
-                  <Tooltip formatter={(value) => formatMoney(Number(value))} />
+                  <Tooltip formatter={(_value, _name, entry) => entry.payload?.formattedAmount ?? '—'} />
                   <Legend iconType="circle" wrapperStyle={{ fontSize: '12px' }} />
                 </PieChart>
               </ResponsiveContainer>
@@ -641,21 +1082,104 @@ function App() {
             </div>
             <span className="panel-caption">Type, speak, or upload a receipt</span>
           </div>
-          <form onSubmit={handleSubmit} className="expense-form">
+          <form onSubmit={handleSubmit} className="expense-form" autoComplete="off">
             <div className="input-with-mic">
-              <input type="text" placeholder="What did you spend on?" value={description} onChange={(event) => setDescription(event.target.value)} />
-              <button type="button" className={`mic-btn ${isListening ? 'listening' : ''}`} onClick={handleMicClick} title="Speak your expense" aria-label="Speak your expense">
+              <input
+                ref={descriptionInput}
+                type="text"
+                spellCheck={false}
+                aria-label="Expense description"
+                aria-invalid={Boolean(entryErrors.description)}
+                aria-describedby={entryErrors.description ? 'expense-description-error' : undefined}
+                placeholder="What did you spend on?"
+                value={description}
+                onChange={(event) => {
+                  setDescription(event.target.value);
+                  setEntryErrors((previous) => ({ ...previous, description: '' }));
+                }}
+                disabled={submitting}
+              />
+              <button type="button" className={`mic-btn ${isListening ? 'listening' : ''}`} onClick={handleMicClick} title="Your browser may process voice input online" aria-label="Speak your expense" disabled={submitting}>
                 {isListening ? '🔴' : '🎤'}
               </button>
             </div>
-            <input type="number" placeholder="Amount (₹)" min="0.01" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} />
-            <button type="submit" className="primary-button add-btn" disabled={submitting}>{submitting ? 'Categorizing…' : 'Add expense'}</button>
+            <input
+              type="text"
+              inputMode="decimal"
+              className="expense-amount-input"
+              aria-label="Amount (₹)"
+              aria-invalid={Boolean(entryErrors.amount)}
+              aria-describedby={entryErrors.amount ? 'expense-amount-error' : undefined}
+              placeholder="Amount (₹)"
+              value={amount}
+              onChange={(event) => {
+                setAmount(event.target.value);
+                setEntryErrors((previous) => ({ ...previous, amount: '' }));
+              }}
+              disabled={submitting}
+            />
+            <button type="submit" className="primary-button add-btn" disabled={writing}>{submitting ? 'Categorizing…' : 'Add expense'}</button>
             <label className="upload-btn">
               {uploadingScreenshot ? '📤 Reading…' : '📸 Receipt'}
-               <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleScreenshotUpload} disabled={uploadingScreenshot} />
+              <input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleScreenshotSelect} disabled={writing || checkingReceipt} />
             </label>
           </form>
-          {isListening && <p className="listening-text">🎙️ Listening… speak now</p>}
+          {(entryErrors.description || entryErrors.amount) && (
+            <div className="form-error" role="alert">
+              {entryErrors.description && <div id="expense-description-error">{entryErrors.description}</div>}
+              {entryErrors.amount && <div id="expense-amount-error">{entryErrors.amount}</div>}
+            </div>
+          )}
+          {isListening && <p className="listening-text" role="status">🎙️ Listening… Your browser may process voice input online.</p>}
+          {voiceDraft && (
+            <section className="notice-box" aria-label="Review voice transcription">
+              <strong>Review voice transcription</strong>
+              <p>{voiceDraft}</p>
+              <div className="notice-actions">
+                <button type="button" className="ghost-button" disabled={writing} onClick={() => {
+                  setDescription(voiceDraft);
+                  setEntryErrors((previous) => ({ ...previous, description: '' }));
+                  setVoiceDraft('');
+                }}>Use voice text</button>
+                <button type="button" className="ghost-button" onClick={() => setVoiceDraft('')}>Discard voice text</button>
+              </div>
+            </section>
+          )}
+          {checkingReceipt && <p className="listening-text" role="status">Checking receipt image…</p>}
+          {pendingReceipt && (
+            <section className="notice-box" aria-label="Confirm receipt upload">
+              <strong>{pendingReceipt.name}</strong>
+              <p>The backend sends the image to its AI provider to extract a draft. Review the draft before saving. Check that the image shows only the information needed for this expense.</p>
+              <div className="notice-actions">
+                <button type="button" className="ghost-button" disabled={writing} onClick={handleScreenshotUpload}>Extract receipt details</button>
+                <button type="button" className="ghost-button" onClick={() => setPendingReceipt(null)}>Cancel receipt</button>
+              </div>
+            </section>
+          )}
+          {receiptReview && (
+            <form className="notice-box expense-form" aria-label="Review receipt" onSubmit={saveReceipt}>
+              <label>
+                Receipt description
+                <input maxLength={200} value={receiptReview.description} disabled={writing}
+                  onChange={(event) => setReceiptReview({ ...receiptReview, description: event.target.value })} />
+              </label>
+              <label>
+                Receipt amount (₹)
+                <input inputMode="decimal" maxLength={32} value={receiptReview.amount} disabled={writing}
+                  onChange={(event) => setReceiptReview({ ...receiptReview, amount: event.target.value })} />
+              </label>
+              <label>
+                Receipt date
+                <input type="date" required min="0001-01-01" max="9999-12-31" value={receiptReview.expenseDate} disabled={writing}
+                  onChange={(event) => setReceiptReview({ ...receiptReview, expenseDate: event.target.value })} />
+              </label>
+              <button type="submit" className="primary-button" disabled={writing}>Save receipt expense</button>
+              <button type="button" className="ghost-button" disabled={writing} onClick={() => {
+                setReceiptReview(null);
+                pendingReceiptCreate.current = null;
+              }}>Discard receipt draft</button>
+            </form>
+          )}
         </section>
 
         <section className="insight-row">
@@ -663,7 +1187,7 @@ function App() {
             <span className="insight-icon">✦</span>
             <div><p className="eyebrow">Smart coaching</p><h2>Find your next saving opportunity</h2></div>
           </div>
-          <button className="insight-button" type="button" onClick={handleGetSuggestion} disabled={loadingSuggestion || expenses.length === 0}>
+          <button className="insight-button" type="button" title="Uses spending totals by category" onClick={handleGetSuggestion} disabled={writing || loadingSuggestion || expenses.length === 0}>
             {loadingSuggestion ? 'Analyzing…' : 'Get an insight →'}
           </button>
           {suggestion && <p className="suggestion-card">{suggestion}</p>}
@@ -673,39 +1197,49 @@ function App() {
           <article className="panel list-box">
             <div className="panel-heading">
               <div><p className="eyebrow">Your activity</p><h2>Recent expenses</h2></div>
-              <span className="panel-caption">{expenses.length} total</span>
+              <span className="panel-caption">{summary ? summary.count + ' total' : expenses.length + ' shown'}</span>
             </div>
             {recentExpenses.length === 0 ? <p className="empty-text">No expenses yet. Your latest activity will show up here.</p> : (
               <ul className="expense-list">
-                {recentExpenses.map((expense) => (
-                  <li key={expense.id} className="expense-item">
-                    <div className="exp-left">
-                      <span className="exp-desc">{expense.description}</span>
-                      <div className="expense-meta">
-                        <span className={`exp-category cat-${(expense.category || 'other').toLowerCase()}`} onClick={() => setEditingCategoryId(expense.id)} title="Click to change category">{expense.category || 'Other'} · edit</span>
-                        {getDateForExpense(expense) && <time dateTime={expense.expenseDate}>{getDateForExpense(expense).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</time>}
+                {recentExpenses.map((expense) => {
+                  const category = displayText(expense.category, 'Other');
+                  const categoryName = category.toLowerCase();
+                  const categoryStyle = EXPENSE_CATEGORIES.find((name) => name.toLowerCase() === categoryName) || 'Other';
+                  return (
+                    <li key={expense.id} className="expense-item">
+                      <div className="exp-left">
+                        <span className="exp-desc">{displayText(expense.description)}</span>
+                        <div className="expense-meta">
+                          <button type="button" className={`exp-category cat-${categoryStyle.toLowerCase()}`} onClick={() => setEditingCategoryId(expense.id)} disabled={writing} title="Change category">{category} · edit</button>
+                          {getDateForExpense(expense) && <time dateTime={expense.expenseDate}>{getDateForExpense(expense).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</time>}
+                        </div>
+                        {editingCategoryId === expense.id && <select className="category-select" aria-label="Expense category" value={category} onChange={(event) => handleCategoryChange(expense.id, event.target.value)} onBlur={() => setEditingCategoryId(null)} disabled={writing} autoFocus>{EXPENSE_CATEGORIES.map((name) => <option key={name} value={name}>{name}</option>)}</select>}
                       </div>
-                      {editingCategoryId === expense.id && <select className="category-select" value={expense.category || 'Other'} onChange={(event) => handleCategoryChange(expense.id, event.target.value)} onBlur={() => setEditingCategoryId(null)} autoFocus>{CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}</select>}
-                    </div>
-                    <div className="exp-right"><span className="exp-amount">{formatMoney(Number(expense.amount))}</span><button className="delete-btn" type="button" onClick={() => handleDelete(expense.id)} title="Delete expense">×</button></div>
-                  </li>
-                ))}
+                      <div className="exp-right"><span className="exp-amount">{formatMoney(expense.amountPaise)}</span><button className="delete-btn" type="button" onClick={() => requestExpenseDeletion(expense)} aria-label="Delete expense" title="Delete expense" disabled={writing}>×</button></div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
+            {nextCursor && <button type="button" className="ghost-button" onClick={() => void loadMore()} disabled={writing || loadingMore}>
+              {loadingMore ? 'Loading expenses…' : 'Load older expenses'}
+            </button>}
           </article>
 
           <article className="panel archive-box">
             <div className="panel-heading"><div><p className="eyebrow">Saved snapshots</p><h2>Monthly history</h2></div><span className="panel-caption">{archives.length} archived</span></div>
-            {archives.length === 0 ? <p className="empty-text">When you clear a month, its snapshot will be saved here.</p> : (
+            {archives.length === 0 ? <p className="empty-text">When you archive expenses, the summary will appear here.</p> : (
               <div className="archive-cards">
                 {[...archives].reverse().map((archive, index, visibleArchives) => {
                   const previous = visibleArchives[index + 1];
-                  const diff = previous?.totalAmount ? (((archive.totalAmount - previous.totalAmount) / previous.totalAmount) * 100).toFixed(1) : null;
-                  return <div key={archive.id} className="archive-card"><button className="archive-delete-btn" type="button" onClick={() => handleDeleteArchive(archive.id)} title="Delete this record">×</button><h3>{archive.monthLabel}</h3><p className="archive-total">{formatMoney(Number(archive.totalAmount))}</p>{diff !== null && <p className={`archive-diff ${Number(diff) > 0 ? 'up' : 'down'}`}>{Number(diff) > 0 ? '↑' : '↓'} {Math.abs(diff)}% vs previous</p>}</div>;
+                  const diff = previous?.totalPaise
+                    ? ((Number(archive.totalPaise - previous.totalPaise) / Number(previous.totalPaise)) * 100).toFixed(1)
+                    : null;
+                  return <div key={archive.id} className="archive-card"><button className="archive-delete-btn" type="button" onClick={() => requestArchiveDeletion(archive)} aria-label="Delete archive" title="Delete this record" disabled={writing}>×</button><h3>{displayText(archive.monthLabel, 'Monthly archive')}</h3><p className="archive-total">{formatMoney(archive.totalPaise)}</p>{diff !== null && <p className={`archive-diff ${Number(diff) > 0 ? 'up' : 'down'}`}>{Number(diff) > 0 ? '↑' : '↓'} {Math.abs(diff)}% vs previous</p>}</div>;
                 })}
               </div>
             )}
-            <button className="clear-btn" type="button" onClick={handleClearAll} disabled={expenses.length === 0}>Archive & clear current month</button>
+            <button className="clear-btn" type="button" onClick={requestArchiveAll} disabled={writing || expenses.length === 0}>Archive & clear all expenses</button>
           </article>
         </section>
 
