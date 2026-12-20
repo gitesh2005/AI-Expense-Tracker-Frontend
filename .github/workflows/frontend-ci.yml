@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main, security/frontend-hardening]
   push:
-    branches: [main, security/frontend-hardening]
+    branches: [main, security/frontend-hardening, codex/password-management]
 
 permissions:
   contents: read

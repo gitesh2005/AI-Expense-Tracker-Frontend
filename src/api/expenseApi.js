@@ -96,7 +96,7 @@ export async function authenticate(mode, credentials, signal) {
     || data.user.email.length > 254) {
     throw invalidResponse('The server did not return a valid session. Please try again.');
   }
-  return { token: data.token, user: { email: data.user.email } };
+  return { token: data.token, user: { email: data.user.email, emailVerified: data.user.emailVerified === true } };
 }
 
 function summaryAmount(value) {
