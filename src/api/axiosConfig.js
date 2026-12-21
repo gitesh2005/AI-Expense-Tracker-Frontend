@@ -10,7 +10,7 @@ const approvedBase = new URL(
   import.meta.env.DEV && /^\/api\/?$/.test(baseURL) ? '/api' : approvedApi,
   window.location.origin,
 );
-const PUBLIC_PATHS = new Set(['/api/auth/login', '/api/auth/register']);
+const PUBLIC_PATHS = new Set(['/api/auth/login', '/api/auth/register', '/api/auth/forgot-password', '/api/auth/reset-password', '/api/auth/verify-email']);
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_RATE_LIMIT_MS = 5_000;
 const publicCooldowns = new Map();

@@ -207,6 +207,7 @@ export function startSession(auth) {
     managedBrowser,
     lastActivity: now,
     absoluteUntil: now + MAX_SESSION_MS,
+    emailVerified: auth.user?.emailVerified === true,
     email: typeof auth.user?.email === 'string' ? auth.user.email : claims.email,
     group,
     controller: new AbortController(),

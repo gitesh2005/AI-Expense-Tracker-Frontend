@@ -24,6 +24,7 @@ import {
   averagePaise, EXPENSE_CATEGORIES, EXPENSE_DESCRIPTION_LIMIT, formatMoney, validateExpense,
 } from './finance';
 import { validateReceipt } from './receipt';
+import { AccountSecurity } from './AccountSecurity';
 import './App.css';
 
 const COLORS = ['#79e2b0', '#7aa7ff', '#f6b86b', '#ef87a7', '#b393ff', '#70d7e5', '#c49b84'];
@@ -127,7 +128,7 @@ function ConfirmDestructiveAction({ action, onCancel, onConfirm }) {
   );
 }
 
-function AuthScreen({ onAuthenticated, notice }) {
+function AuthScreen({ onAuthenticated, onForgot, notice }) {
   const [mode, setMode] = useState('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -162,10 +163,12 @@ function AuthScreen({ onAuthenticated, notice }) {
     if (pendingRequest.current) {
       return;
     }
-    const normalizedEmail = email.trim();
+    const values = new FormData(event.currentTarget);
+    const normalizedEmail = String(values.get('username')).trim();
+    const submittedPassword = String(values.get('password'));
     setPasswordVisible(false);
 
-    if (!normalizedEmail || !password.trim()) {
+    if (!normalizedEmail || !submittedPassword.trim()) {
       setError('Enter your email and password to continue.');
       return;
     }
@@ -174,7 +177,7 @@ function AuthScreen({ onAuthenticated, notice }) {
       setError('Use an email address of at most 254 characters.');
       return;
     }
-    if (isRegistering && (password.length < 8 || password.length > 72)) {
+    if (isRegistering && (submittedPassword.length < 8 || new TextEncoder().encode(submittedPassword).length > 72)) {
       setError('Use a password between 8 and 72 characters.');
       return;
     }
@@ -187,7 +190,7 @@ function AuthScreen({ onAuthenticated, notice }) {
     try {
       const auth = await authenticate(mode, {
         email: normalizedEmail,
-        password,
+        password: submittedPassword,
       }, controller.signal);
       if (controller.signal.aborted) {
         return;
@@ -251,12 +254,13 @@ function AuthScreen({ onAuthenticated, notice }) {
         {(registrationNotice || notice) && <div className="notice-box" role="status">{registrationNotice || notice}</div>}
         {error && <div className="form-error" role="alert">{error}</div>}
 
-        <form className="auth-form" onSubmit={handleSubmit}>
+        <form key={mode} className="auth-form" method="post" onSubmit={handleSubmit}>
           <label htmlFor="auth-email">Email address</label>
           <input
             id="auth-email"
             type="email"
-            autoComplete="email"
+            name="username"
+            autoComplete="username"
             placeholder="you@example.com"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
@@ -275,6 +279,7 @@ function AuthScreen({ onAuthenticated, notice }) {
           </div>
           <input
             id="auth-password"
+            name="password"
             type={passwordVisible ? 'text' : 'password'}
             autoComplete={isRegistering ? 'new-password' : 'current-password'}
             placeholder="Enter your password"
@@ -292,6 +297,8 @@ function AuthScreen({ onAuthenticated, notice }) {
           </button>
         </form>
 
+        {!isRegistering && <p className="auth-switch"><button type="button" disabled={submitting}
+          onClick={() => onForgot(email)}>Forgot password?</button></p>}
         <p className="auth-switch">
           {isRegistering ? 'Already have an account?' : 'New to Expense Tracker?'}{' '}
           <button type="button" disabled={submitting} onClick={() => changeMode(isRegistering ? 'login' : 'register')}>
@@ -303,7 +310,20 @@ function AuthScreen({ onAuthenticated, notice }) {
   );
 }
 
+function readRecoveryLink() {
+  const fragment = window.location.hash;
+  const prefix = fragment.startsWith('#reset-password=') ? '#reset-password='
+    : fragment.startsWith('#verify-email=') ? '#verify-email=' : '';
+  return prefix ? { mode: prefix === '#reset-password=' ? 'reset' : 'verify', token: fragment.slice(prefix.length) } : null;
+}
+
 function App() {
+  const [accountView, setAccountView] = useState(readRecoveryLink);
+  useEffect(() => {
+    if (window.location.hash && readRecoveryLink()) {
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    }
+  }, []);
   const [session, setSession] = useState(getSession);
   const [notice, setNotice] = useState(initialSessionExpired ? SESSION_EXPIRED_NOTICE : '');
   const [pageSuspended, setPageSuspended] = useState(false);
@@ -389,12 +409,26 @@ function App() {
     return null;
   }
 
+  if (accountView) {
+    return <AccountSecurity mode={accountView.mode} token={accountView.token}
+      email={accountView.email ?? session?.email} verified={session?.emailVerified}
+      onClose={message => {
+        setAccountView(null);
+        if (message) setNotice(message);
+      }}
+      onPasswordChanged={() => {
+        if (session) void signOut(session);
+        setAccountView(null);
+        setNotice('Password updated. Sign in with your new password.');
+      }} />;
+  }
+
   return session
-    ? <SessionGate key={session.group} session={session} />
-    : <AuthScreen onAuthenticated={handleAuthenticated} notice={notice} />;
+    ? <SessionGate key={session.group} session={session} onAccountSecurity={() => setAccountView({ mode: 'change' })} />
+    : <AuthScreen onAuthenticated={handleAuthenticated} notice={notice} onForgot={email => setAccountView({ mode: 'forgot', email })} />;
 }
 
-function SessionGate({ session }) {
+function SessionGate({ session, onAccountSecurity }) {
   const { signal } = session.controller;
   const [expenses, setExpenses] = useState(null);
   const [error, setError] = useState('');
@@ -421,7 +455,7 @@ function SessionGate({ session }) {
   }, [attempt, session, signal]);
 
   if (expenses) {
-    return <Dashboard session={session} initialExpenses={expenses} />;
+    return <Dashboard session={session} initialExpenses={expenses} onAccountSecurity={onAccountSecurity} />;
   }
 
   return (
@@ -445,7 +479,7 @@ function SessionGate({ session }) {
   );
 }
 
-function Dashboard({ session, initialExpenses }) {
+function Dashboard({ session, initialExpenses, onAccountSecurity }) {
   const [ledger, setLedger] = useState(initialExpenses);
   const { rows: expenses, summary, nextCursor } = ledger;
   const [loadingMore, setLoadingMore] = useState(false);
@@ -960,6 +994,7 @@ function Dashboard({ session, initialExpenses }) {
         </div>
         <div className="topbar-actions">
           <span className="account-email" title={userEmail}>{userEmail}</span>
+          <button className="ghost-button" type="button" onClick={onAccountSecurity}>Account security</button>
           <button className="ghost-button" type="button" onClick={() => void signOut(session)}>Sign out</button>
         </div>
       </header>
